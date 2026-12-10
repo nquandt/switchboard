@@ -215,6 +215,8 @@ export interface HostsOptions {
   /** After a make or a resume, how long a 502 "host stream failed" is retried (ms, default 30 s), and the delay. */
   freshMs?: number;
   retryDelayMs?: number;
+  /** The clock (ms since the epoch) of the connect wait and of the fresh window; tests set it. Default: Date.now. */
+  now?: () => number;
 }
 
 export interface Hello {
@@ -234,8 +236,10 @@ export class Hosts {
   /** When each host connected after a make or a resume (ms since the epoch). */
   private readonly started = new Map<string, number>();
   private gatewayId: Promise<string> | null = null;
+  private readonly now: () => number;
 
   constructor(private readonly options: HostsOptions) {
+    this.now = options.now ?? Date.now;
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
     this.log = options.log ?? ((line) => console.error(line));
   }
@@ -292,7 +296,7 @@ export class Hosts {
     if (response.status !== 502) return response;
     const started = this.started.get(name);
     if (started === undefined) return response;
-    if (Date.now() - started > (this.options.freshMs ?? 30_000)) {
+    if (this.now() - started > (this.options.freshMs ?? 30_000)) {
       this.started.delete(name);
       return response;
     }
@@ -340,10 +344,10 @@ export class Hosts {
       this.log(`hosts: made sandbox ${id} for ${name} (${upstream.name})`);
     }
     const wait = made ? (this.options.createWaitMs ?? 180_000) : (this.options.resumeWaitMs ?? 60_000);
-    const until = Date.now() + wait;
-    while (Date.now() < until) {
+    const until = this.now() + wait;
+    while (this.now() < until) {
       if (await this.connected(name)) {
-        this.started.set(name, Date.now());
+        this.started.set(name, this.now());
         return;
       }
       await Bun.sleep(this.options.pollMs ?? 500);

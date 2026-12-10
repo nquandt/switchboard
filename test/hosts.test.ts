@@ -13,7 +13,11 @@ const upstream: UpstreamConfig = parseConfig({
   ],
 }).upstreams[0]!;
 
-/** A fake tunnel gateway (as a fetch) and a fake sandbox API: a made or resumed sandbox says hello with its key. */
+/**
+ * A fake tunnel gateway (as a fetch) and a fake sandbox API: a made or resumed sandbox says hello with its key. The
+ * clock of Hosts moves only when the test moves it (`advance`), so no wait for a host runs out; with `boot: false` it
+ * moves 1 s on each read, so the wait for the host that never connects ends after a few polls.
+ */
 function setup(
   options: { endpointOf?: (sandbox: string) => string; boot?: boolean; streamFailures?: number; failBody?: unknown; freshMs?: number } = {},
 ) {
@@ -44,6 +48,11 @@ function setup(
   };
   const requests: string[] = [];
   const logs: string[] = [];
+  let clock = 0;
+  const now = options.boot === false ? () => (clock += 1_000) : () => clock;
+  const advance = (ms: number) => {
+    clock += ms;
+  };
   let failures = options.streamFailures ?? 0;
   const fetchImpl = async (input: string | URL) => {
     const url = new URL(input);
@@ -63,11 +72,11 @@ function setup(
     }
     return new Response("no", { status: 404 });
   };
-  hosts = new Hosts({ store, sandboxes: api, gatewayUrl: "http://gw", fetch: fetchImpl, log: (line) => logs.push(line), pollMs: 5, createWaitMs: 2_000, resumeWaitMs: 2_000, retryDelayMs: 5, freshMs: options.freshMs });
+  hosts = new Hosts({ store, sandboxes: api, gatewayUrl: "http://gw", fetch: fetchImpl, log: (line) => logs.push(line), pollMs: 5, createWaitMs: 2_000, resumeWaitMs: 2_000, retryDelayMs: 5, freshMs: options.freshMs, now });
   const failNext = (n: number) => {
     failures = n;
   };
-  return { hosts, store, connected, calls, sandboxes, requests, logs, failNext };
+  return { hosts, store, connected, calls, sandboxes, requests, logs, failNext, advance };
 }
 
 describe("hosts", () => {
@@ -157,7 +166,7 @@ describe("hosts", () => {
     const late = setup({ freshMs: 20 });
     const route = late.hosts.route(upstream, "user:a");
     expect((await route.fetch(route.url)).status).toBe(200);
-    await Bun.sleep(40);
+    late.advance(21);
     late.failNext(1);
     expect((await route.fetch(route.url)).status).toBe(502);
     expect(late.requests).toEqual(["/mcp/contoso?x=1", "502"]);

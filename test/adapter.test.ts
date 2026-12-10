@@ -10,7 +10,22 @@ import { parseSpec, pathParams, SpecError } from "../src/adapter/spec.ts";
 const FIXTURE = join(import.meta.dir, "fake-stdio-server.ts");
 const adapters: Adapter[] = [];
 
-async function start(spec: Record<string, unknown> = {}, key?: string): Promise<{ adapter: Adapter; base: string }> {
+/**
+ * An adapter on a free port. `logged(text)` resolves when the adapter logs a line with `text` (or at once if it did):
+ * a child's stderr line comes as "child <id>: stderr: <line>", its end as "child <id>: stopped (<reason>)".
+ */
+async function start(spec: Record<string, unknown> = {}, key?: string): Promise<{ adapter: Adapter; base: string; logged: (text: string) => Promise<void> }> {
+  const logs: string[] = [];
+  const watchers: { text: string; resolve: () => void }[] = [];
+  const log = (line: string) => {
+    logs.push(line);
+    for (const watcher of watchers.filter((w) => line.includes(w.text))) {
+      watchers.splice(watchers.indexOf(watcher), 1);
+      watcher.resolve();
+    }
+  };
+  const logged = (text: string) =>
+    logs.some((line) => line.includes(text)) ? Promise.resolve() : new Promise<void>((resolve) => watchers.push({ text, resolve }));
   const adapter = new Adapter(
     parseSpec({
       command: process.execPath,
@@ -19,11 +34,11 @@ async function start(spec: Record<string, unknown> = {}, key?: string): Promise<
       params: [{ name: "organization", pattern: "[a-z]+" }],
       ...spec,
     }),
-    { homeRoot: mkdtempSync(join(tmpdir(), "mcp-adapter-")), baseEnv: { PATH: process.env.PATH ?? "" }, log: () => {}, ...(key ? { key } : {}) },
+    { homeRoot: mkdtempSync(join(tmpdir(), "mcp-adapter-")), baseEnv: { PATH: process.env.PATH ?? "" }, log, ...(key ? { key } : {}) },
   );
   adapters.push(adapter);
   const port = await adapter.listen(0, "127.0.0.1");
-  return { adapter, base: `http://127.0.0.1:${port}` };
+  return { adapter, base: `http://127.0.0.1:${port}`, logged };
 }
 
 async function whoami(url: string, token: string, tool = "whoami", args: Record<string, unknown> = {}): Promise<{ token: string; args: string[]; pid: number; home: string; secret: string | null }> {
@@ -134,12 +149,18 @@ describe("adapter", () => {
   }, 30_000);
 
   test("503 when all children have requests", async () => {
-    const { base } = await start({ maxChildren: 1 });
-    const slow = whoami(`${base}/mcp/acme`, "a", "wait", { ms: 1500 });
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const { adapter, base, logged } = await start({ maxChildren: 1 });
+    // The only child has a request that never ends: the adapter sent it before the child said "hang: started".
+    const slow = whoami(`${base}/mcp/acme`, "a", "hang").then(
+      () => "answered",
+      () => "failed",
+    );
+    await logged("stderr: hang: started");
     const answer = await fetch(`${base}/mcp/acme`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer b" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(((await answer.json()) as { error: { message: string } }).error.message).toContain("try again later");
-    await slow;
+    // A stop of the child ends its request with an error.
+    for (const pid of adapter.pids()) process.kill(pid);
+    expect(await slow).toBe("failed");
   }, 30_000);
 
   test("a new token of the same subject retires the old child", async () => {
@@ -151,10 +172,11 @@ describe("adapter", () => {
   }, 30_000);
 
   test("a child that stops is removed, and the next request starts a new one", async () => {
-    const { adapter, base } = await start();
+    const { adapter, base, logged } = await start();
     const first = await whoami(`${base}/mcp/acme`, "a");
     process.kill(first.pid);
-    for (let index = 0; index < 50 && adapter.size > 0; index++) await new Promise((resolve) => setTimeout(resolve, 100));
+    // The adapter removes the child in the same turn as it logs that the child stopped.
+    await logged("stopped (");
     expect(adapter.size).toBe(0);
     const next = await whoami(`${base}/mcp/acme`, "a");
     expect(next.pid).not.toBe(first.pid);

@@ -48,15 +48,25 @@ const host = (diskImage = "disk-1") => ({ kind: "sandbox", subscriptionId: "sub"
 
 /**
  * A switchboard with the upstream `ado` on a host (a fake tunnel gateway in front of a fake MCP server) and the plain
- * upstream `gh`. `boot`: how long a made or resumed sandbox takes to connect (ms; null: never). A new call on the
- * same `source` is a restart of switchboard with the same database.
+ * upstream `gh`. `boot`: when a made or resumed sandbox connects: "auto" (a moment later, the default), "manual" (when
+ * the test calls `release`) or null (never). A new call on the same `source` is a restart of switchboard with the same
+ * database. The clock of Hosts stands still, so no wait for a host runs out; with `boot: null` it moves 1 s on each
+ * read, so the wait for the host that never connects ends after a few polls.
  */
-function start(options: { source?: DbSource; boot?: number | null; diskImage?: string; listTimeoutMs?: number; connected?: Set<string> } = {}) {
+function start(options: { source?: DbSource; boot?: "auto" | "manual" | null; diskImage?: string; listTimeoutMs?: number; connected?: Set<string> } = {}) {
   const server = fakeUpstream();
   const gh = fakeUpstream();
   servers.push(server, gh);
   const source = options.source ?? fileSource(":memory:");
   const store = new HostStore(source);
+  /** Each read of a stored tool list: the upstream and how many tools the store gave. */
+  const storeReads: string[] = [];
+  const readTools = store.tools.bind(store);
+  store.tools = (upstream, version) => {
+    const tools = readTools(upstream, version);
+    storeReads.push(`${upstream}: ${tools ? tools.length : "none"}`);
+    return tools;
+  };
   const connected = options.connected ?? new Set<string>();
   const calls: string[] = [];
   const logs: string[] = [];
@@ -74,13 +84,22 @@ function start(options: { source?: DbSource; boot?: number | null; diskImage?: s
   const timers = manualTimers();
   const environments = new Map<string, Record<string, string>>();
   let hosts!: Hosts;
+  const hello = async (id: string) => {
+    const env = environments.get(id) ?? { HOST_NAME: Hosts.hostName("ado", caller.owner) };
+    if (await hosts.hello({ name: env.HOST_NAME!, endpointId: `key-${id}`, joinToken: env.JOIN_TOKEN })) connected.add(env.HOST_NAME!);
+  };
+  const waiting: string[] = [];
   const boot = (id: string) => {
     if (options.boot === null) return;
-    setTimeout(async () => {
-      const env = environments.get(id) ?? { HOST_NAME: Hosts.hostName("ado", caller.owner) };
-      if (await hosts.hello({ name: env.HOST_NAME!, endpointId: `key-${id}`, joinToken: env.JOIN_TOKEN })) connected.add(env.HOST_NAME!);
-    }, options.boot ?? 5);
+    if (options.boot === "manual") waiting.push(id);
+    else setTimeout(() => void hello(id), 0);
   };
+  /** Connect the sandboxes that wait for the test (boot: "manual"). */
+  const release = async () => {
+    for (const id of waiting.splice(0)) await hello(id);
+  };
+  let clock = 0;
+  const now = options.boot === null ? () => (clock += 1_000) : () => clock;
   const sandboxes: SandboxApi = {
     async create(_host, _labels, env) {
       const id = "sb-1";
@@ -106,7 +125,7 @@ function start(options: { source?: DbSource; boot?: number | null; diskImage?: s
     if (!connected.has(routed[1]!)) return new Response("{}", { status: 503, headers: { "x-mcp-host": "offline" } });
     return fetch(new URL(`${routed[2]}${url.search}`, target), init);
   };
-  hosts = new Hosts({ store, sandboxes, gatewayUrl: "http://gw", fetch: fetchImpl, log, pollMs: 5, createWaitMs: 5_000, resumeWaitMs: 5_000 });
+  hosts = new Hosts({ store, sandboxes, gatewayUrl: "http://gw", fetch: fetchImpl, log, pollMs: 5, createWaitMs: 5_000, resumeWaitMs: 5_000, now });
   const config = parseConfig({
     upstreams: [
       { name: "ado", url: "http://mcp-host/mcp", credential: { kind: "none" }, host: host(options.diskImage) },
@@ -123,35 +142,35 @@ function start(options: { source?: DbSource; boot?: number | null; diskImage?: s
     ...(options.listTimeoutMs ? { listTimeoutMs: options.listTimeoutMs } : {}),
     listTimer: timers.timer,
   });
-  return { gateway, hosts, store, source, server, connected, calls, logs, logged, timers };
+  return { gateway, hosts, store, storeReads, source, server, connected, calls, logs, logged, timers, release };
 }
 
 const names = (tools: { name: string }[]) => tools.map((tool) => tool.name).sort();
-const until = async (check: () => boolean, ms = 2_000) => {
-  const end = Date.now() + ms;
-  while (!check() && Date.now() < end) await Bun.sleep(5);
-  expect(check()).toBe(true);
-};
 
 describe("tools/list of an upstream with a host", () => {
   test("the first use waits for the new host, and the tools are stored", async () => {
     const first = start();
     expect(names(await first.gateway.listTools(caller))).toEqual(["ado__comment", "ado__search", "gh__comment", "gh__search"]);
     expect(first.calls).toEqual(["create sb-1"]);
-    await until(() => first.logs.some((line) => line.includes("stored 3 tools of ado")));
+    await first.logged("stored 3 tools of ado");
     expect(first.store.tools("ado", Hosts.toolsVersion(first.gateway.config.upstreams[0]!))?.map((tool) => tool.name)).toEqual(["search", "comment", "delete_repo"]);
   });
 
   test("after a restart, a suspended host's tools come from the store at once; the host resumes in the background", async () => {
     const first = start();
     await first.gateway.listTools(caller);
-    await until(() => first.logs.some((line) => line.includes("stored")));
-    // Restart: the same database, the host is suspended, and its resume is slow.
-    const second = start({ source: first.source, boot: 400 });
-    const began = Date.now();
+    await first.logged("stored 3 tools of ado");
+    // Restart: the same database, the host is suspended, and it connects only when the test releases it.
+    const second = start({ source: first.source, boot: "manual" });
     expect(names(await second.gateway.listTools(caller))).toEqual(["ado__comment", "ado__search", "gh__comment", "gh__search"]);
-    expect(Date.now() - began).toBeLessThan(300);
-    await until(() => second.calls.includes("resume sb-1"));
+    // The listing is done while the upstream cannot answer: its host is not connected and it got no tools/list.
+    expect(second.connected.size).toBe(0);
+    expect(second.server.calls.map((call) => call.method)).not.toContain("tools/list");
+    expect(second.storeReads).toEqual(["ado: 3"]);
+    // The real tools/list resumes the host in the background.
+    await second.logged("hosts: resumed");
+    expect(second.connected.size).toBe(0);
+    await second.release();
     // The call waits for the resume and goes through.
     const result = await second.gateway.callTool(caller, "ado__search", { q: "x" });
     expect(result.isError).toBeFalsy();
@@ -162,7 +181,7 @@ describe("tools/list of an upstream with a host", () => {
   test("a change of the upstream's configuration drops the stored list", async () => {
     const first = start();
     await first.gateway.listTools(caller);
-    await until(() => first.logs.some((line) => line.includes("stored")));
+    await first.logged("stored 3 tools of ado");
     const second = start({ source: first.source, boot: null, diskImage: "disk-2", listTimeoutMs: 100 });
     // With no stored list of disk-2 the listing waits for the host, which never connects, until its timeout.
     const listing = second.gateway.listTools(caller);
