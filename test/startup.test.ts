@@ -10,12 +10,13 @@ class Db {
   }
 }
 
-/** A new deploy: no copy in the blob store, and the lease comes a moment after the start. */
-function newDeploy(leaseDelayMs: number) {
+/** A new deploy: no copy in the blob store, and the lease comes when the test grants it (`grant`). */
+function newDeploy() {
   let held = false;
+  const lease = Promise.withResolvers<void>();
   const lock: Lock = {
     acquire: async () => {
-      await new Promise((resolve) => setTimeout(resolve, leaseDelayMs));
+      await lease.promise;
       held = true;
       return true;
     },
@@ -34,21 +35,26 @@ function newDeploy(leaseDelayMs: number) {
     replicate: () => ({ stop: async () => {}, kill: () => {}, exited: new Promise(() => {}) }),
   };
   const handoff = new Handoff<Db>({ lock, replica, path: ":memory:", openWriter: () => new Db(), retryMs: 10, log: () => {} });
-  return { handoff, held: () => held };
+  return { handoff, held: () => held, grant: () => lease.resolve() };
 }
 
 test("a new deploy has no database right after start: the cause of the crash of v0.1.1", async () => {
-  const { handoff } = newDeploy(50);
+  const { handoff, grant } = newDeploy();
   await handoff.start();
   expect(handoff.ready).toBe(false);
   expect(() => handoff.read()).toThrow("the database is not ready");
+  // The close waits for the lease loop, which waits for the lease.
+  grant();
   await handoff.close();
 });
 
 test("the start waits for the lease, then the writer reads and writes", async () => {
-  const { handoff, held } = newDeploy(50);
+  const { handoff, held, grant } = newDeploy();
   await handoff.start();
-  await waitUntilReady(handoff, { pollMs: 5, log: () => {} });
+  expect(handoff.ready).toBe(false);
+  grant();
+  // The clock stands still: the wait ends only when the database is ready.
+  await waitUntilReady(handoff, { pollMs: 5, log: () => {}, now: () => 0 });
   expect(handoff.role).toBe("writer");
   expect(held()).toBe(true);
   expect(handoff.read()).toBeInstanceOf(Db);
@@ -58,7 +64,9 @@ test("the start waits for the lease, then the writer reads and writes", async ()
 
 test("the wait ends with a clear error when the database never comes", async () => {
   const never = { ready: false, role: "starting" };
-  await expect(waitUntilReady(never, { timeoutMs: 30, pollMs: 5, log: () => {} })).rejects.toThrow("not ready after");
+  // The clock moves 10 ms on each read, so the 30 ms run out after a few polls.
+  let clock = 0;
+  await expect(waitUntilReady(never, { timeoutMs: 30, pollMs: 5, log: () => {}, now: () => (clock += 10) })).rejects.toThrow("not ready after");
   await expect(waitUntilReady({ ready: false, role: "stopped" }, { log: () => {} })).rejects.toThrow("stopped");
 });
 
