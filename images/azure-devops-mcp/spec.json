@@ -1,0 +1,9 @@
+{
+  "command": "node",
+  "args": ["/opt/server/node_modules/@azure-devops/mcp/dist/index.js", "{{param.organization}}", "--authentication", "envvar"],
+  "env": { "ADO_MCP_AUTH_TOKEN": "{{token}}", "LOG_LEVEL": "warning" },
+  "params": [{ "name": "organization", "pattern": "[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?" }],
+  "token": "required",
+  "idleSeconds": 300,
+  "maxChildren": 6
+}

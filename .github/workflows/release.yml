@@ -1,0 +1,388 @@
+name: release
+
+# Switchboard deploys alone: its own resource group, its own registry, its own deploy app. See docs/deploy.md,
+# "Releases".
+#
+# - A tag v<version> (the version in package.json): the job "image" builds the images in GitHub Actions and pushes them
+#   to switchboard's registry (the registry only stores them; no ACR Task builds, because Task time is billed). Then
+#   the job "release": the tests, the module, the registry cleanup and the deploy:
+#     <registry>.azurecr.io/switchboard:v<version>          the image
+#     br:<registry>.azurecr.io/bicep/switchboard:v<version> the module infra/switchboard.bicep
+#     <registry>.azurecr.io/azure-devops-mcp:v<version>     the Azure DevOps MCP sidecar, images/azure-devops-mcp/Dockerfile
+#     <registry>.azurecr.io/mcp-tunnel:v<version>           the tunnel gateway of MCP hosts, images/mcp-tunnel/Dockerfile
+#   A tag is never written twice: an image or module that is in the registry is not built or published again.
+# - A manual run deploys a release that exists again, with no build (the job "image" does not run):
+#     gh workflow run release.yml -f tag=v0.10.0
+#
+# Every setting is a secret of the environment "poc" (docs/deploy.md, "The release workflow"), so that the logs of a
+# public repository show no Azure ID, resource name or host name (GitHub masks secrets, not variables):
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID  the deploy app (OIDC; both jobs use it: AcrPush on the
+#                                    registry for the job "image")
+#   SWITCHBOARD_REGISTRY             switchboard's container registry (in the profile's resource group)
+#   SWITCHBOARD_DEPLOY_PROFILE       the deploy profile (JSON text)
+#   SWITCHBOARD_SEED_CONFIG          the seed configuration (JSON text), the file that the profile's seedConfig names
+#   SWITCHBOARD_IDENTITIES           optional: the agent identities (Sand's SAND_IDENTITIES format), the file that the
+#                                    profile's identities names
+#   SWITCHBOARD_APP_URL              optional: the app's address, when the deploy step gives none
+# The platform dashboard, all optional; without them nothing changes:
+#   PLATFORM_STATUS_KEY              the key of switchboard's status endpoint (64 hexadecimal characters, keep it)
+#   PLATFORM_DASHBOARD_IDS           the dashboard's endpoint ID (its GET /v1/version); with the key: the endpoint is on
+#   PLATFORM_DASHBOARD_URL, PLATFORM_DASHBOARD_AUDIENCE
+#                                    the dashboard and its app ID URI: the deploy is registered there (the deploy app
+#                                    needs the app role Platform.Register)
+# A secret is given only to the step that needs it, never to the job (dependency install scripts run in the job).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag to deploy again, v<version> (for example v0.10.0). It must be released."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # The images of the release tag. GitHub Actions builds them and pushes them to switchboard's registry. The layers are
+  # cached in the GitHub Actions cache. An image whose tag is in the registry is not built again (a run again after a
+  # failed deploy pushes nothing).
+  image:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: poc
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      # A secret: masked in the log, with the image names that contain it.
+      REGISTRY: ${{ secrets.SWITCHBOARD_REGISTRY }}
+    steps:
+      - name: Tag and registry
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ] || ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::The image job runs on a release tag v<version>, not \"$TAG\"."
+            exit 1
+          fi
+          if [ -z "$REGISTRY" ]; then echo "::error::The environment poc is missing the secret SWITCHBOARD_REGISTRY."; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: The tag must be the version in package.json
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "v$version" != "$TAG" ]; then echo "::error::The tag is $TAG, and package.json has the version $version."; exit 1; fi
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # Which images to build. mcp-tunnel (a slow Rust build) also gets the tag src-<hash of its sources>: when that tag
+      # is in the registry, the sources did not change, and the image is copied to the release tag (no build).
+      - name: Registry login; which images are there
+        id: registry
+        run: |
+          az acr login --name "$REGISTRY"
+          there() { az acr repository show --name "$REGISTRY" --image "$1" -o none 2>/dev/null; }
+          for repository in switchboard azure-devops-mcp mcp-tunnel; do
+            key=$(printf '%s' "$repository" | tr - _)
+            if there "$repository:$TAG"; then
+              echo "$repository:$TAG is in the registry: not built again"; echo "$key=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$repository:$TAG: build"; echo "$key=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+          H=$(git ls-files -s tunnel/Cargo.toml tunnel/Cargo.lock tunnel/src images/mcp-tunnel/Dockerfile | sha256sum | cut -c1-12)
+          echo "tunnel_src=src-$H" >> "$GITHUB_OUTPUT"
+          if there "mcp-tunnel:src-$H"; then echo "tunnel_cached=true" >> "$GITHUB_OUTPUT"; else echo "tunnel_cached=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # One image manifest each for linux/amd64: no provenance or SBOM attestation, thus no image index
+      # (scripts/registry-cleanup.ts deletes untagged manifests).
+      - name: switchboard
+        if: steps.registry.outputs.switchboard == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          build-args: IMAGE_TAG=${{ env.TAG }}
+          tags: ${{ env.REGISTRY }}.azurecr.io/switchboard:${{ env.TAG }}
+          cache-from: type=gha,scope=switchboard
+          cache-to: type=gha,mode=max,scope=switchboard
+      # The sidecar of the preset azure-devops-local: the original @azure-devops/mcp behind the MCP adapter.
+      - name: azure-devops-mcp
+        if: steps.registry.outputs.azure_devops_mcp == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/azure-devops-mcp/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.REGISTRY }}.azurecr.io/azure-devops-mcp:${{ env.TAG }}
+          cache-from: type=gha,scope=azure-devops-mcp
+          cache-to: type=gha,mode=max,scope=azure-devops-mcp
+      # The tunnel gateway of MCP hosts (docs/mcp-hosts.md): `mcp-tunnel gateway`. Unchanged sources: a copy in the
+      # registry (az acr import is a registry copy, not a Task build).
+      - name: mcp-tunnel (unchanged sources)
+        if: steps.registry.outputs.mcp_tunnel == 'true' && steps.registry.outputs.tunnel_cached == 'true'
+        env:
+          SRC: ${{ steps.registry.outputs.tunnel_src }}
+        run: |
+          echo "mcp-tunnel:$SRC is in the registry: no build"
+          az acr import --name "$REGISTRY" --source "$REGISTRY.azurecr.io/mcp-tunnel:$SRC" --image "mcp-tunnel:$TAG"
+      - name: mcp-tunnel
+        if: steps.registry.outputs.mcp_tunnel == 'true' && steps.registry.outputs.tunnel_cached != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/mcp-tunnel/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.REGISTRY }}.azurecr.io/mcp-tunnel:${{ env.TAG }}
+            ${{ env.REGISTRY }}.azurecr.io/mcp-tunnel:${{ steps.registry.outputs.tunnel_src }}
+          cache-from: type=gha,scope=mcp-tunnel
+          cache-to: type=gha,mode=max,scope=mcp-tunnel
+
+  release:
+    needs: image
+    # A tag: after the job "image". A manual run: the job "image" is skipped, and the release must be in the registry.
+    if: ${{ !cancelled() && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    environment: poc
+    timeout-minutes: 45
+    # One deploy of the POC at a time; a run is never cancelled in the middle of a deploy.
+    concurrency:
+      group: release-poc
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      BUILD: ${{ github.event_name == 'push' }}
+      # A secret: masked in the log. Only a name, no credential.
+      REGISTRY: ${{ secrets.SWITCHBOARD_REGISTRY }}
+      # Only whether the platform dashboard is set ("true" or "false"), not its address.
+      DASHBOARD: ${{ secrets.PLATFORM_DASHBOARD_URL != '' }}
+      # The Bicep CLI of az bicep build/publish, checked against its SHA-256 (as in ci.yml).
+      BICEP_VERSION: v0.49.2
+      BICEP_SHA256: 0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5
+    steps:
+      - name: Tag and settings
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          SWITCHBOARD_DEPLOY_PROFILE: ${{ secrets.SWITCHBOARD_DEPLOY_PROFILE }}
+          SWITCHBOARD_SEED_CONFIG: ${{ secrets.SWITCHBOARD_SEED_CONFIG }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::release runs on a tag v<version>, not the branch $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::The tag must be a release tag v<version> (for example v0.10.0), not \"$TAG\"."
+            exit 1
+          fi
+          missing=0
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID REGISTRY SWITCHBOARD_DEPLOY_PROFILE SWITCHBOARD_SEED_CONFIG; do
+            if [ -z "${!name}" ]; then
+              [ "$name" = REGISTRY ] && name=SWITCHBOARD_REGISTRY
+              echo "::error::The environment poc is missing the secret $name (docs/deploy.md, \"The release workflow\")."
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      # The tool versions come from mise.toml (bun, and aca for the disk image of MCP hosts).
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - run: bun install --frozen-lockfile
+
+      - name: The tag must be the version in package.json
+        run: |
+          version=$(bun -e 'console.log(require("./package.json").version)')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag is $TAG, and package.json has the version $version."
+            exit 1
+          fi
+      - if: env.BUILD == 'true'
+        run: bun run typecheck
+      - if: env.BUILD == 'true'
+        run: bun test
+
+      # The profile names the files; they sit next to it. An identities secret without the field (or the reverse) is
+      # an error, so that the agent identities are never dropped without a word. The profile's registry must be the
+      # registry of the release. Before anything else, the Azure IDs and names in the files are masked for the rest
+      # of the job: every GUID, every resource ID, and the subscription, registry, vault, storage and client IDs.
+      - name: Profile, seed and identities
+        env:
+          PROFILE: ${{ secrets.SWITCHBOARD_DEPLOY_PROFILE }}
+          SEED: ${{ secrets.SWITCHBOARD_SEED_CONFIG }}
+          IDENTITIES: ${{ secrets.SWITCHBOARD_IDENTITIES }}
+        run: |
+          dir="$RUNNER_TEMP/deploy"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          printf '%s' "$PROFILE" > "$dir/profile.json"
+          bun -e '
+            const dir = process.argv[1];
+            const fs = require("node:fs");
+            const masked = new Set();
+            const mask = (value) => {
+              for (const v of [value, value.toLowerCase(), value.toUpperCase()]) {
+                if (v.length >= 4 && !masked.has(v)) { masked.add(v); console.log(`::add-mask::${v}`); }
+              }
+            };
+            const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+            const NAMED = new Set(["subscription", "registry", "vaultName", "storageName", "entraApiClientId", "sandAppId", "webClientId", "publicUrl"]);
+            const walk = (value, key) => {
+              if (typeof value === "string") {
+                for (const id of value.match(GUID) ?? []) mask(id);
+                if (value.includes("/subscriptions/") || NAMED.has(key)) mask(value);
+              } else if (Array.isArray(value)) value.forEach((item) => walk(item, key));
+              else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, k);
+            };
+            const text = (name) => process.env[name] ?? "";
+            for (const name of ["PROFILE", "SEED", "IDENTITIES"]) {
+              try { walk(JSON.parse(text(name) || "null"), ""); } catch { for (const id of text(name).match(GUID) ?? []) mask(id); }
+            }
+            const fail = (message) => { console.log(`::error::${message}`); process.exit(1); };
+            let profile;
+            try { profile = JSON.parse(fs.readFileSync(`${dir}/profile.json`, "utf8")); }
+            catch { fail("SWITCHBOARD_DEPLOY_PROFILE is not valid JSON."); }
+            if (typeof profile !== "object" || profile === null || Array.isArray(profile)) fail("SWITCHBOARD_DEPLOY_PROFILE must be a JSON object.");
+            if (profile.registry !== process.env.REGISTRY) fail("The profile registry is not SWITCHBOARD_REGISTRY: they must be the same.");
+            const plain = /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/;
+            if (typeof profile.seedConfig !== "string" || !plain.test(profile.seedConfig)) fail("The profile field seedConfig must be a plain file name such as switchboard-seed.json.");
+            if (profile.seedConfig === "profile.json") fail("seedConfig cannot be profile.json.");
+            const hasIdentities = profile.identities !== undefined;
+            if (hasIdentities && (typeof profile.identities !== "string" || !plain.test(profile.identities) || ["profile.json", profile.seedConfig].includes(profile.identities))) {
+              fail("The profile field identities must be a plain file name such as identities.json, not the name of another file.");
+            }
+            if (hasIdentities && !process.env.IDENTITIES) fail(`The profile names the identities file ${profile.identities}, and the environment poc has no secret SWITCHBOARD_IDENTITIES.`);
+            if (!hasIdentities && process.env.IDENTITIES) fail("The environment poc has the secret SWITCHBOARD_IDENTITIES, and the profile has no field identities (a file name such as identities.json).");
+            try { JSON.parse(process.env.SEED); } catch { fail("SWITCHBOARD_SEED_CONFIG is not valid JSON."); }
+            fs.writeFileSync(`${dir}/${profile.seedConfig}`, process.env.SEED);
+            if (hasIdentities) fs.writeFileSync(`${dir}/${profile.identities}`, process.env.IDENTITIES, { mode: 0o600 });
+            console.log(`profile.json, ${profile.seedConfig}${hasIdentities ? `, ${profile.identities}` : ""} in ${dir}`);
+          ' "$dir"
+
+      # The Azure CLI is on the GitHub-hosted runner. az bicep uses this checked Bicep binary, not its own download.
+      - name: Bicep CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSLo "$RUNNER_TEMP/bin/bicep" "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
+          echo "$BICEP_SHA256  $RUNNER_TEMP/bin/bicep" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/bicep"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          az config set bicep.use_binary_from_path=true bicep.check_version=false --only-show-errors
+          az version -o tsv --query '"azure-cli"'
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The image is in the registry: the job "image" pushed it (a tag), or the release was made before (a manual run).
+      - name: Image in the registry?
+        run: |
+          if ! az acr repository show --name "$REGISTRY" --image "switchboard:$TAG" -o none 2>/dev/null; then
+            echo "::error::switchboard:$TAG is not in the registry. Push the tag $TAG to release it first (the job \"image\" builds it)."
+            exit 1
+          fi
+          echo "switchboard:$TAG is in the registry"
+
+      # Compiles the module before anything is written to the registry.
+      - name: Module builds
+        if: env.BUILD == 'true'
+        run: az bicep build --file infra/switchboard.bicep --stdout > /dev/null
+
+      # A module that is in the registry is not published again (a run again after a failed deploy).
+      - name: Module
+        if: env.BUILD == 'true'
+        run: |
+          if az acr repository show --name "$REGISTRY" --image "bicep/switchboard:$TAG" -o none 2>/dev/null; then
+            echo "bicep/switchboard:$TAG is in the registry: not published again"
+          else
+            az bicep publish --file infra/switchboard.bicep --target "br:$REGISTRY.azurecr.io/bicep/switchboard:$TAG"
+          fi
+
+      # Keep the registry in the storage of its SKU (Basic: 10 GB). For each image repository: the newest 10 version
+      # tags, the tag being deployed and the images of the live app stay; older tags, commit tags and untagged
+      # manifests are deleted (scripts/registry-cleanup.ts). mcp-tunnel keeps src-<hash> of this source too. Before the
+      # deploy: the live images are the ones that run now. It never fails the release.
+      - name: Registry cleanup
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          group=$(bun -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$RUNNER_TEMP/deploy/profile.json")
+          app=$(bun -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).appName ?? "switchboard")' "$RUNNER_TEMP/deploy/profile.json")
+          H=$(git ls-files -s tunnel/Cargo.toml tunnel/Cargo.lock tunnel/src images/mcp-tunnel/Dockerfile | sha256sum | cut -c1-12)
+          for repository in switchboard azure-devops-mcp mcp-tunnel; do
+            bun scripts/registry-cleanup.ts --registry "$REGISTRY" --repository "$repository" --tag "$TAG" \
+              --resource-group "$group" --app "$app" --keep-tag "src-$H" || echo "::warning::registry cleanup of $repository failed"
+          done
+
+      # The deploy masks the app's address before it prints it, and gives it as the output url.
+      - name: Deploy
+        id: deploy
+        env:
+          PLATFORM_STATUS_KEY: ${{ secrets.PLATFORM_STATUS_KEY }}
+          PLATFORM_DASHBOARD_IDS: ${{ secrets.PLATFORM_DASHBOARD_IDS }}
+        run: bun scripts/deploy.ts --config "$RUNNER_TEMP/deploy/profile.json" --image-tag "$TAG"
+
+      # The platform dashboard. Optional: only with the secret PLATFORM_DASHBOARD_URL, and a failure here never fails the
+      # release. A new login: the deploy can take longer than the federated token lives.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        if: env.DASHBOARD == 'true'
+        continue-on-error: true
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Register with the platform dashboard
+        if: env.DASHBOARD == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          PLATFORM_DASHBOARD_URL: ${{ secrets.PLATFORM_DASHBOARD_URL }}
+          PLATFORM_DASHBOARD_AUDIENCE: ${{ secrets.PLATFORM_DASHBOARD_AUDIENCE }}
+          PLATFORM_STATUS_KEY: ${{ secrets.PLATFORM_STATUS_KEY }}
+          APP_URL: ${{ steps.deploy.outputs.url || secrets.SWITCHBOARD_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then echo "::warning::no app address (the deploy gave none, and SWITCHBOARD_APP_URL is not set)"; exit 0; fi
+          bun src/vendor/platform-status.ts register --product switchboard --version "${TAG#v}" --url "$APP_URL" \
+            --link "Repo=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --link "Changelog=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md" \
+            --link "Explorer=$APP_URL/app/"
+
+      - name: Remove the files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/deploy"
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "### switchboard $TAG"
+            if [ "$BUILD" = "true" ]; then
+              echo "- image: \`<registry>.azurecr.io/switchboard:$TAG\`"
+              echo "- module: \`br:<registry>.azurecr.io/bicep/switchboard:$TAG\`"
+              echo "- sidecar: \`<registry>.azurecr.io/azure-devops-mcp:$TAG\`"
+              echo "- tunnel gateway: \`<registry>.azurecr.io/mcp-tunnel:$TAG\`"
+            fi
+            echo "- deployed with the profile \`SWITCHBOARD_DEPLOY_PROFILE\` of the environment poc"
+          } >> "$GITHUB_STEP_SUMMARY"

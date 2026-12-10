@@ -1,0 +1,155 @@
+{
+  "name": "azure-devops-local",
+  "title": "Azure DevOps (sidecar)",
+  "preview": true,
+  "description": "The Azure DevOps MCP server (microsoft/azure-devops-mcp) as a sidecar of switchboard's container app, at http://127.0.0.1:8090/mcp/<organization>. Use it when the tenant cannot enable the remote server's enterprise app: it needs only the delegated permission Azure DevOps user_impersonation. Switchboard sends a token for Azure DevOps (499b84ac-1321-427f-aa17-267ca6975798) with each request: on-behalf-of tokens for people, the token of a managed identity for agent identities. The image is the original server behind switchboard's MCP adapter (one server process for each token), released with switchboard. Have one Azure DevOps upstream: this preset or azure-devops, not both. Without the remote server's tool scopes, people have their full Azure DevOps rights: only the rules limit the tools.",
+  "docs": "https://github.com/microsoft/azure-devops-mcp",
+  "fields": [
+    {
+      "key": "name",
+      "label": "Name of the upstream",
+      "default": "ado",
+      "required": true
+    },
+    {
+      "key": "organization",
+      "label": "Organization",
+      "required": true,
+      "help": "The name in https://dev.azure.com/<organization>."
+    },
+    {
+      "key": "agentManagedIdentity",
+      "label": "Managed identity for agent identities (client ID)",
+      "help": "Optional. A user-assigned managed identity that is a user of the organization and that is assigned to switchboard's container app. Empty: agent identities have no credential for this upstream."
+    }
+  ],
+  "setup": [
+    {
+      "title": "Before you start",
+      "body": "The Azure DevOps organization must be connected to Microsoft Entra ID. Have only one Azure DevOps upstream: if the remote server (preset **Azure DevOps**) is there, remove it first. Give this upstream the name `ado`, so the tools are `ado__<tool>` with either server.\n\n[The server](https://github.com/microsoft/azure-devops-mcp), [the MCP adapter](https://github.com/nquandt/switchboard/blob/main/docs/adapter.md)"
+    },
+    {
+      "title": "The sidecar",
+      "body": "Deploy switchboard with the sidecar on (parameter `azureDevOpsSidecar` of infra/switchboard.bicep, `azureDevOpsSidecar` in the deploy profile, or `switchboard.azureDevOpsSidecar` in Sand's profile). The deploy adds the container `azure-devops-mcp` with the image `azure-devops-mcp:<switchboard release>` from the same registry. It listens on 127.0.0.1:8090 only: nothing outside the container app can call it. It keeps a token only in memory, in the server process of that token, which stops after 5 minutes with no request. The sidecar has no organization of its own: the upstream URL names it, `http://127.0.0.1:8090/mcp/<organization>`."
+    },
+    {
+      "title": "Organization",
+      "body": "Type the organization name: the part after `https://dev.azure.com/`. The upstream URL is `http://127.0.0.1:8090/mcp/<organization>`. The tools take the project as an argument, so the upstream needs no project."
+    },
+    {
+      "title": "People: switchboard's app registration",
+      "body": "People connect with switchboard's own API app registration (the app of `SWITCHBOARD_AUDIENCE`). In the Entra admin center, open **App registrations** and that app.\n\n1. **API permissions > Add a permission > APIs my organization uses > Azure DevOps**. Add the delegated permission `user_impersonation`.\n2. **Grant admin consent** for the tenant.\n\nThe permission has no tool scopes: a person has all of their own Azure DevOps rights through it. Limit the tools with the rules. Remove the permissions of **Azure DevOps MCP** (2a72489c-aab2-4b65-b93a-a91edccf33b8) if the remote server is not used.\n\n[Admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)"
+    },
+    {
+      "title": "Agent identities",
+      "body": "Azure DevOps cannot add an Entra agent identity as a user of an organization (`VS403283: Could not add user`). So agent identities share one user-assigned managed identity of switchboard, and the rules of each agent identity limit the tools and the arguments (for example `project`).\n\n1. Create a user-assigned managed identity, for example `switchboard-ado-id`, in switchboard's own resource group: `az identity create -g rg-switchboard -n switchboard-ado-id`.\n2. Assign it to switchboard's container app: deploy with `--upstream-identities <its resource ID>` (parameter `upstreamIdentityIds`).\n3. In Azure DevOps, **Organization settings > Users > Add users**: the managed identity, access level Basic.\n4. In each project: a group with the permissions the agents need (for example Read and Contribute to pull requests on the repositories), with the managed identity in it. Give it no more: that access is the outer limit for every agent identity. Also give the group \"View project-level information\" in the security of the project: a new group does not have it, and without it Azure DevOps hides the project (`TF401019`).\n5. Type its client ID in **Managed identity for agent identities**.\n\nAzure DevOps shows the managed identity as the author of a pull request or a comment; switchboard's audit records the agent identity. Sand's Git proxy uses a different managed identity for clone and push (sand's docs/azure-devops-design.md, section 6).\n\n[Microsoft docs: service principals and managed identities in Azure DevOps](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/service-principal-managed-identity)"
+    }
+  ],
+  "upstream": {
+    "name": "{{name}}",
+    "url": "http://127.0.0.1:8090/mcp/{{organization}}",
+    "preset": "azure-devops-local",
+    "credentials": [
+      {
+        "owners": [
+          "user:*"
+        ],
+        "kind": "entra",
+        "resource": "499b84ac-1321-427f-aa17-267ca6975798",
+        "scopes": [
+          ".default"
+        ]
+      },
+      {
+        "when": "agentManagedIdentity",
+        "owners": [
+          "agent:*"
+        ],
+        "kind": "managed-identity",
+        "clientId": "{{agentManagedIdentity}}",
+        "resource": "499b84ac-1321-427f-aa17-267ca6975798"
+      }
+    ],
+    "tiers": {
+      "core_list_orgs": "read",
+      "core_list_projects": "read",
+      "core_list_project_teams": "read",
+      "core_list_group_members": "read",
+      "work": "read",
+      "repo_pull_request": "read",
+      "repo_pull_request_thread": "read",
+      "repo_repository": "read",
+      "repo_branch": "read",
+      "repo_file": "read",
+      "repo_search_commits": "read",
+      "search_code": "read",
+      "wit_work_item": "read",
+      "wit_query": "read",
+      "wit_query_by_wiql": "read",
+      "wit_backlog": "read",
+      "search_workitem": "read",
+      "wit_work_item_attachment": "read",
+      "pipelines_build": "read",
+      "pipelines_build_log": "read",
+      "pipelines_definition": "read",
+      "pipelines_run": "read",
+      "pipelines_artifact": "read",
+      "wiki": "read",
+      "search_wiki": "read",
+      "testplan": "read",
+      "testplan_show_test_results_from_build_id": "read",
+      "testplan_test_run": "read",
+      "advsec_alerts": "read",
+      "enterprise_live_migration": "read",
+      "work_capacity_write": "write",
+      "work_iteration_write": "write",
+      "repo_pull_request_write": "write",
+      "repo_pull_request_thread_write": "write",
+      "repo_create_branch": "write",
+      "wit_work_item_write": "write",
+      "wit_work_item_comment_write": "write",
+      "wit_work_item_attachment_upload": "write",
+      "wit_work_item_attachment_link": "write",
+      "wit_work_item_link_write": "destructive",
+      "pipelines_write": "destructive",
+      "wiki_upsert_page": "write",
+      "testplan_test_plan_write": "destructive",
+      "testplan_test_suite_write": "destructive",
+      "testplan_test_case_write": "destructive",
+      "testplan_test_run_write": "destructive",
+      "enterprise_live_migration_write": "destructive",
+      "enterprise_live_migration_pipelines_write": "destructive",
+      "core_get_identity_ids": "read",
+      "repo_pull_request_org": "read",
+      "repo_file_write": "write"
+    }
+  },
+  "rules": [
+    {
+      "match": {
+        "owner": "user:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write"
+    },
+    {
+      "match": {
+        "owner": "agent:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write",
+      "denyTools": [
+        "{{name}}__wit_work_item_write",
+        "{{name}}__work_capacity_write",
+        "{{name}}__work_iteration_write",
+        "{{name}}__repo_create_branch",
+        "{{name}}__wiki_upsert_page",
+        "{{name}}__repo_file_write"
+      ]
+    }
+  ]
+}

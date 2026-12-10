@@ -1,0 +1,17 @@
+# The tunnel gateway of MCP hosts (docs/mcp-hosts.md): `mcp-tunnel gateway`, a sidecar of switchboard. The same binary
+# as the host in images/azure-devops-mcp-host. Build from the repository root:
+#   docker build -f images/mcp-tunnel/Dockerfile -t mcp-tunnel .
+FROM rust:1-alpine AS tunnel
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY tunnel/Cargo.toml tunnel/Cargo.lock ./
+COPY tunnel/src ./src
+RUN cargo build --release --locked && cp target/release/mcp-tunnel /usr/local/bin/mcp-tunnel
+
+FROM alpine:3
+RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 tunnel
+COPY --from=tunnel /usr/local/bin/mcp-tunnel /usr/local/bin/mcp-tunnel
+USER tunnel
+# The container app gives MCP_TUNNEL_SECRET, MCP_TUNNEL_LISTEN, MCP_TUNNEL_CONTROL_URL and MCP_TUNNEL_CONTROL_TOKEN.
+ENTRYPOINT ["/usr/local/bin/mcp-tunnel"]
+CMD ["gateway"]

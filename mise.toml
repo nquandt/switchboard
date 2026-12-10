@@ -1,0 +1,5 @@
+# The tool versions of this repository: CI (jdx/mise-action) and a local `mise install` read this file.
+[tools]
+bun = "1.3.14"
+# The Azure Container Apps sandboxes CLI: the deploy makes the disk image of MCP hosts with it (docs/deploy.md).
+"github:microsoft/azure-container-apps" = { version = "1.0.0-preview.5", version_prefix = "aca-cli-v" }

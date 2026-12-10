@@ -1,0 +1,101 @@
+{
+  "name": "atlassian",
+  "title": "Atlassian (Jira and Confluence)",
+  "preview": true,
+  "description": "Atlassian's remote MCP server (Rovo) at https://mcp.atlassian.com/v2/mcp. People sign in with OAuth; switchboard finds the authorization server and registers itself as a client (not checked). An agent identity uses an API key of an Atlassian service account that an admin sets. Preview: the tool names for the tiers come from the open-source server and are not yet checked against the live server; a tool it does not name falls back to its annotations.",
+  "docs": "https://support.atlassian.com/atlassian-rovo-mcp-server/",
+  "fields": [
+    {
+      "key": "name",
+      "label": "Name of the upstream",
+      "default": "atlassian",
+      "required": true
+    },
+    {
+      "key": "url",
+      "label": "Server URL",
+      "default": "https://mcp.atlassian.com/v2/mcp",
+      "required": true
+    },
+    {
+      "key": "agentScheme",
+      "label": "Authorization scheme of the service account token",
+      "default": "Bearer",
+      "help": "Bearer for a service account API key; Basic for base64(email:api-token)."
+    }
+  ],
+  "setup": [
+    {
+      "title": "People: sign in",
+      "body": "People sign in to Atlassian with OAuth. Switchboard reads the server's metadata, finds the authorization server, and registers itself as a client, so no Atlassian app is needed (not checked). The redirect URI is `{{callbackUrl}}`.\n\n[Atlassian docs: getting started](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/)"
+    },
+    {
+      "title": "People: your own OAuth 2.0 (3LO) app, if needed",
+      "body": "Only when registration does not work. The server accepts a token of your own app (not checked).\n\n1. In the [developer console](https://developer.atlassian.com/console/myapps/), choose **Create > OAuth 2.0 integration**.\n2. Under **Authorization**, set the callback URL to `{{callbackUrl}}`\n3. Under **Permissions**, add the Jira and Confluence scopes the tools need, such as `read:jira-work`, `write:jira-work`, `read:confluence-content.all` and `write:confluence-content`. Add `offline_access` for a refresh token.\n4. In the upstream's JSON, replace `discover` with `authorizationUrl`, `tokenUrl`, `clientId` and `clientSecretName`.\n\n[OAuth 2.0 (3LO) apps](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/), [Jira scopes](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3LO-and-forge-apps/)"
+    },
+    {
+      "title": "Agent identities: a service account API key",
+      "body": "1. An organization admin allows API token authentication for the Rovo MCP server.\n2. In **admin.atlassian.com**, create a service account. Give it access to Jira and Confluence.\n3. Create an API key for it, with the scopes the tools need, and `read:me` and `read:account`.\n4. In switchboard's **Agents** section, set the key as the credential of each agent identity. The scheme is `Bearer`.\n\n[Authentication](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/authentication-and-authorization/), [API token](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/configuring-authentication-via-api-token/), [service account tokens](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/)"
+    }
+  ],
+  "upstream": {
+    "name": "{{name}}",
+    "url": "{{url}}",
+    "preset": "atlassian",
+    "credentials": [
+      {
+        "owners": [
+          "user:*"
+        ],
+        "kind": "oauth",
+        "discover": true
+      },
+      {
+        "owners": [
+          "agent:*"
+        ],
+        "kind": "per-user",
+        "scheme": "{{agentScheme}}"
+      }
+    ],
+    "tiers": {
+      "createJiraIssue": "write",
+      "editJiraIssue": "write",
+      "addCommentToJiraIssue": "write",
+      "addWorklogToJiraIssue": "write",
+      "transitionJiraIssue": "write",
+      "createConfluencePage": "write",
+      "updateConfluencePage": "write",
+      "createConfluenceFooterComment": "write",
+      "createConfluenceInlineComment": "write"
+    }
+  },
+  "rules": [
+    {
+      "match": {
+        "owner": "user:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write"
+    },
+    {
+      "match": {
+        "owner": "agent:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write",
+      "denyTools": [
+        "{{name}}__createJiraIssue",
+        "{{name}}__editJiraIssue",
+        "{{name}}__transitionJiraIssue",
+        "{{name}}__createConfluencePage",
+        "{{name}}__updateConfluencePage",
+        "{{name}}__addWorklogToJiraIssue"
+      ]
+    }
+  ]
+}

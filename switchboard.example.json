@@ -1,0 +1,24 @@
+{
+  "upstreams": [
+    { "name": "orchestra", "url": "https://orchestra.example.com/mcp", "credential": { "kind": "none" } },
+    {
+      "name": "github",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "credential": { "kind": "per-user" },
+      "tiers": { "merge_pull_request": "destructive" }
+    },
+    {
+      "name": "docs",
+      "url": "https://docs.example.com/mcp",
+      "credential": { "kind": "static", "env": "DOCS_MCP_TOKEN" }
+    }
+  ],
+  "rules": [
+    { "match": {}, "upstreams": ["docs"], "maxTier": "read" },
+    { "match": { "interface": "direct" }, "upstreams": ["github"], "maxTier": "read" },
+    { "match": { "interface": "sand", "label.orchestra.kind": "lead" }, "upstreams": ["orchestra", "github"], "maxTier": "write" }
+  ],
+  "profiles": {
+    "review": { "upstreams": ["github", "docs"], "maxTier": "read" }
+  }
+}

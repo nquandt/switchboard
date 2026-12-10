@@ -1,0 +1,208 @@
+{
+  "name": "github",
+  "title": "GitHub",
+  "preview": true,
+  "description": "GitHub's remote MCP server at https://api.githubcopilot.com/mcp/. People connect their GitHub account through an OAuth app of yours (the server does not support dynamic client registration). Agent identities use installation tokens of a GitHub App of yours; the remote server accepts them (not checked). Preview: the tool names for the tiers are not yet checked against the live server; a tool it does not name falls back to its annotations.",
+  "docs": "https://github.com/github/github-mcp-server",
+  "fields": [
+    {
+      "key": "name",
+      "label": "Name of the upstream",
+      "default": "github",
+      "required": true
+    },
+    {
+      "key": "url",
+      "label": "Server URL",
+      "default": "https://api.githubcopilot.com/mcp/",
+      "required": true
+    },
+    {
+      "key": "oauthClientId",
+      "label": "OAuth app client ID (people)",
+      "help": "Empty: people do not connect GitHub."
+    },
+    {
+      "key": "oauthClientSecret",
+      "label": "OAuth app client secret (people)",
+      "type": "secret",
+      "requiredWhen": "oauthClientId",
+      "help": "Kept in switchboard's secret store. It is never shown again."
+    },
+    {
+      "key": "appId",
+      "label": "GitHub App ID (agent identities)",
+      "help": "Empty: agent identities have no GitHub credential."
+    },
+    {
+      "key": "appKey",
+      "label": "GitHub App private key",
+      "type": "key",
+      "requiredWhen": "appId",
+      "help": "Upload the .pem file, paste it, or give the URL of a key already in switchboard's Key Vault."
+    },
+    {
+      "key": "installationId",
+      "label": "Installation ID of the app in your organization",
+      "type": "number",
+      "requiredWhen": "appId"
+    }
+  ],
+  "setup": [
+    {
+      "title": "People: create an OAuth app",
+      "body": "In GitHub, open **Settings > Developer settings > OAuth apps > New OAuth App**. For an organization, use the organization's settings.\n\n- Application name: any, such as `Switchboard`.\n- Homepage URL: `{{baseUrl}}`\n- Authorization callback URL: `{{callbackUrl}}`\n- Enable Device Flow: off.\n\nRegister the app. Copy the **Client ID** into the client ID field.\n\n[GitHub docs: creating an OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)"
+    },
+    {
+      "title": "People: client secret",
+      "body": "On the app's page, choose **Generate a new client secret** (not checked). GitHub shows it once. Paste it into the client secret field. Switchboard keeps it in its secret store and never shows it again."
+    },
+    {
+      "title": "People: scopes",
+      "body": "Switchboard asks for two scopes when a person connects:\n\n- `repo`: read and write the repositories the person can reach. The repository, issue, pull request and Actions tools need it.\n- `read:org`: read the person's organizations and teams. `get_teams` and `get_team_members` need it.\n\nA person never gets more than their own GitHub access. The rules of switchboard narrow it further.\n\n[GitHub docs: scopes for OAuth apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)"
+    },
+    {
+      "title": "Agent identities: create a GitHub App",
+      "body": "In the organization that owns the repositories, open **Settings > Developer settings > GitHub Apps > New GitHub App**.\n\n- GitHub App name: any, such as `Switchboard agents`.\n- Homepage URL: `{{baseUrl}}`\n- Callback URL: none.\n- Webhook: clear **Active**.\n\n[GitHub docs: registering a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)"
+    },
+    {
+      "title": "Agent identities: permissions",
+      "body": "Give the app these repository permissions. Switchboard asks for the same ones when it makes a token.\n\n| Permission | Access | Tools (tier) |\n| --- | --- | --- |\n| Metadata | Read | every tool (GitHub requires it) |\n| Contents | Read | `get_file_contents`, `list_commits`, `list_branches`, `search_code`, releases and tags (read) |\n| Issues | Read and write | `issue_read`, `list_issues` (read); `add_issue_comment` (write) |\n| Pull requests | Read and write | `pull_request_read`, `list_pull_requests` (read); `create_pull_request`, review comments (write) |\n| Actions | Read | `actions_get`, `actions_list`, `get_job_logs` (read) |\n\nThe suggested rules give agents no destructive tools, such as `push_files` or `merge_pull_request`. Those need Contents write, so the app does not need it. This mapping of tools to permissions comes from the tool names (not checked).\n\n[GitHub docs: permissions for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)"
+    },
+    {
+      "title": "Agent identities: install the app",
+      "body": "On the app's page, choose **Install App**. Pick your organization. Choose the repositories the agents may use.\n\n[GitHub docs: installing your own GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)"
+    },
+    {
+      "title": "Agent identities: App ID and installation ID",
+      "body": "The **App ID** is on the app's **General** page. Copy it into the App ID field.\n\nThe installation ID is the number at the end of the installation's settings URL, `https://github.com/organizations/<org>/settings/installations/<id>` (not checked). The API gives it too: `GET /orgs/<org>/installation`.\n\n[GitHub docs: authenticating as an installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)"
+    },
+    {
+      "title": "Agent identities: private key",
+      "body": "On the app's **General** page, under **Private keys**, generate a private key. The browser downloads a `.pem` file.\n\nUpload it in the private key field. Switchboard imports it into its Key Vault as a key that can only sign. It keeps no copy, and Key Vault never gives it back. Then delete the `.pem` file.\n\n[GitHub docs: managing private keys](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps)"
+    }
+  ],
+  "upstream": {
+    "name": "{{name}}",
+    "url": "{{url}}",
+    "preset": "github",
+    "credentials": [
+      {
+        "when": "oauthClientId",
+        "owners": [
+          "user:*"
+        ],
+        "kind": "oauth",
+        "authorizationUrl": "https://github.com/login/oauth/authorize",
+        "tokenUrl": "https://github.com/login/oauth/access_token",
+        "clientId": "{{oauthClientId}}",
+        "clientSecretName": "{{oauthClientSecret}}",
+        "scopes": [
+          "repo",
+          "read:org"
+        ]
+      },
+      {
+        "when": "appId",
+        "owners": [
+          "agent:*"
+        ],
+        "kind": "github-app",
+        "appId": "{{appId}}",
+        "keyUrl": "{{appKey}}",
+        "installations": {
+          "agent:*": "{{installationId}}"
+        },
+        "permissions": {
+          "metadata": "read",
+          "contents": "read",
+          "pull_requests": "write",
+          "issues": "write",
+          "actions": "read"
+        }
+      }
+    ],
+    "tiers": {
+      "get_me": "read",
+      "get_team_members": "read",
+      "get_teams": "read",
+      "ui_get": "read",
+      "issue_read": "read",
+      "get_label": "read",
+      "list_label": "read",
+      "list_issue_fields": "read",
+      "list_issue_types": "read",
+      "list_issues": "read",
+      "search_issues": "read",
+      "add_issue_comment": "write",
+      "update_issue_comment": "write",
+      "issue_write": "destructive",
+      "sub_issue_write": "destructive",
+      "pull_request_read": "read",
+      "list_pull_requests": "read",
+      "search_pull_requests": "read",
+      "add_comment_to_pending_review": "write",
+      "add_reply_to_pull_request_comment": "write",
+      "create_pull_request": "write",
+      "update_pull_request": "write",
+      "update_pull_request_branch": "destructive",
+      "merge_pull_request": "destructive",
+      "pull_request_review_write": "destructive",
+      "create_branch": "write",
+      "get_commit": "read",
+      "get_file_contents": "read",
+      "get_latest_release": "read",
+      "get_release_by_tag": "read",
+      "get_tag": "read",
+      "list_branches": "read",
+      "list_commits": "read",
+      "list_releases": "read",
+      "list_repository_collaborators": "read",
+      "list_tags": "read",
+      "search_code": "read",
+      "search_commits": "read",
+      "search_repositories": "read",
+      "create_or_update_file": "destructive",
+      "push_files": "destructive",
+      "delete_file": "destructive",
+      "create_repository": "destructive",
+      "delete_repository": "destructive",
+      "fork_repository": "destructive",
+      "search_users": "read",
+      "actions_get": "read",
+      "actions_list": "read",
+      "get_job_logs": "read",
+      "actions_run_trigger": "destructive",
+      "request_copilot_review": "write",
+      "assign_copilot_to_issue": "destructive"
+    }
+  },
+  "rules": [
+    {
+      "match": {
+        "owner": "user:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write"
+    },
+    {
+      "match": {
+        "owner": "agent:*"
+      },
+      "upstreams": [
+        "{{name}}"
+      ],
+      "maxTier": "write",
+      "denyTools": [
+        "{{name}}__issue_write",
+        "{{name}}__sub_issue_write",
+        "{{name}}__update_pull_request",
+        "{{name}}__create_branch",
+        "{{name}}__request_copilot_review",
+        "{{name}}__actions_run_trigger"
+      ]
+    }
+  ]
+}

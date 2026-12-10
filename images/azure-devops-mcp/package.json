@@ -1,0 +1,8 @@
+{
+  "name": "azure-devops-mcp-image",
+  "private": true,
+  "description": "The original Azure DevOps MCP server for the sidecar image (Dockerfile). Change the version here and run npm install --package-lock-only.",
+  "dependencies": {
+    "@azure-devops/mcp": "2.11.1"
+  }
+}
