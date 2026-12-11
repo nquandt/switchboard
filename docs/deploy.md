@@ -5,19 +5,19 @@ when there are no requests, an embedded SQLite file that Litestream keeps in Blo
 Vault for the secrets. No database server, nothing billed by the hour while it sleeps.
 
 Switchboard deploys alone (platform ADR 0008, "each product deploys alone"): everything it runs on is in one resource
-group, `rg-switchboard` for the POC. That is the Container Apps environment, the container registry, the managed
-identities (`switchboard-id`, and `switchboard-ado-id` for the Azure DevOps upstream), the vault, the storage and the
+group (`<resource-group>` below). That is the Container Apps environment, the container registry, the managed
+identities (`<prefix>-id`, and one for the Azure DevOps upstream, `<ado identity>` below), the vault, the storage and the
 log workspace. The deploy refuses a registry or an `upstreamIdentities` entry in another resource group. Its deploy
-app, `switchboard-deploy`, has roles only in that group.
+app (`<deploy app>` below) has roles only in that group.
 
-| POC resource (`rg-switchboard`, centralus) | Name |
+| Resource (in `<resource-group>`; defaults for the prefix `switchboard`) | Name |
 | --- | --- |
 | Container app | `switchboard` |
 | Container Apps environment, Log Analytics | `switchboard-env`, `switchboard-logs` |
 | Container registry (Basic) | `<registry>` (globally unique) |
 | Key Vault | `<vault>` (globally unique) |
 | Storage account (SQLite replica, container `sqlite`) | `<storage account>` (globally unique) |
-| Managed identities | `switchboard-id`, `switchboard-ado-id` |
+| Managed identities | `switchboard-id`, `<ado identity>` |
 | Sandbox group of MCP hosts | `switchboard-hosts` |
 
 ## Before the first deploy
@@ -52,7 +52,7 @@ app, `switchboard-deploy`, has roles only in that group.
 ```json
 {
   "subscription": "<subscription ID>",
-  "resourceGroup": "rg-switchboard",
+  "resourceGroup": "<resource-group>",
   "location": "eastus2",
   "registry": "<registry name>",
   "entraApiClientId": "<switchboard API app client ID>",
@@ -94,7 +94,7 @@ switchboard knows (their name and client ID).
 container app also gets, for `managed-identity` credentials (for example the Azure DevOps identity of agent
 identities, see [presets/azure-devops.md](presets/azure-devops.md)). Make the identity first
 (`az identity create`), in the resource group of the profile: the deploy refuses an identity in another resource
-group. For the POC this is `switchboard-ado-id`.
+group. In the examples here it is `<ado identity>`.
 
 `azureDevOpsSidecar` (flag `--azure-devops-sidecar`, default false): the Azure DevOps MCP sidecar for the preset
 `azure-devops-local` ([presets/azure-devops-local.md](presets/azure-devops-local.md)). The container app gets a second
@@ -264,7 +264,7 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 
 | Name | Secret | What |
 | --- | --- | --- |
-| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | yes | The deploy app `switchboard-deploy` (OIDC; these are IDs, not credentials). Both jobs sign in with it: the same federated credential (environment `poc`) |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | yes | The deploy app `<deploy app>` (OIDC; these are IDs, not credentials). Both jobs sign in with it: the same federated credential (environment `poc`) |
 | `SWITCHBOARD_REGISTRY` | yes | Switchboard's registry; the same as the profile's `registry` |
 | `SWITCHBOARD_DEPLOY_PROFILE` | yes | The profile, JSON text |
 | `SWITCHBOARD_SEED_CONFIG` | yes | The seed configuration, JSON text |
@@ -301,8 +301,8 @@ A profile (the POC has this form):
 ```json
 {
   "subscription": "<subscription ID>",
-  "resourceGroup": "rg-switchboard",
-  "location": "centralus",
+  "resourceGroup": "<resource-group>",
+  "location": "<region>",
   "registry": "<registry>",
   "prefix": "switchboard",
   "entraApiClientId": "<client ID of the switchboard API app>",
@@ -311,7 +311,7 @@ A profile (the POC has this form):
   "storageName": "<storage account>",
   "azureDevOpsSidecar": true,
   "upstreamIdentities": [
-    "/subscriptions/<subscription ID>/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/switchboard-ado-id"
+    "/subscriptions/<subscription ID>/resourceGroups/<resource-group>/providers/Microsoft.ManagedIdentity/userAssignedIdentities/<ado identity>"
   ],
   "seedConfig": "switchboard-seed.json",
   "identities": "identities.json",
@@ -336,16 +336,16 @@ live status of the products. All its settings are optional; without them the rel
 
 `src/vendor/platform-status.ts` is a copy of the platform's file; do not change it here.
 
-The deploy app `switchboard-deploy` has roles only in `rg-switchboard`:
+The deploy app `<deploy app>` has roles only in `<resource-group>`:
 
-- "Owner" on the resource group (it makes resources and role assignments, and assigns `switchboard-ado-id` to the
+- "Owner" on the resource group (it makes resources and role assignments, and assigns `<ado identity>` to the
   container app). The registry is in the same group, so the nested deployment of the AcrPull role needs no role
   elsewhere;
 - `AcrPush` on the registry (the push of the job `image`, `az acr repository show`); "Owner" on the group also lets
   it delete old images (the registry cleanup);
 - the Graph application permission `Application.Read.All` (see above).
 
-Its federated credential (`switchboard-poc-public`) trusts only this repository's environment `poc`. GitHub sends the ID-based subject
+Its federated credential trusts only this repository's environment `poc`. GitHub sends the ID-based subject
 `repo:<owner>@<owner ID>/switchboard@<repository ID>:environment:poc` when the repository uses the immutable subject
 prefix (owner and repository IDs), else `repo:<owner>/switchboard:environment:poc`.
 
@@ -412,7 +412,7 @@ time before the container app can use it.
 
 ## Releases
 
-The registry is switchboard's own (`<registry>` in `rg-switchboard`), private. A tag `v<version>` (the version
+The registry is switchboard's own (`<registry>` in `<resource-group>`), private. A tag `v<version>` (the version
 in `package.json`) runs `.github/workflows/release.yml`. It writes these with the same tag, never writes a tag twice
 (a tag that is in the registry is not built or published again), and then deploys the tag (see "The release
 workflow"):

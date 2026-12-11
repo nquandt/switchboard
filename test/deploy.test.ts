@@ -110,7 +110,7 @@ describe("parseDeployment", () => {
   });
 
   test("upstreamIdentities must be in the deploy's resource group (each product deploys alone)", () => {
-    const id = (rg: string) => `/subscriptions/sub/resourceGroups/${rg}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/switchboard-ado-id`;
+    const id = (rg: string) => `/subscriptions/sub/resourceGroups/${rg}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id`;
     expect(parseDeployment([], profile({ upstreamIdentities: [id("RG-Switchboard")] }), files, "/x/profiles").upstreamIdentities).toEqual([id("RG-Switchboard")]);
     expect(() => parseDeployment([], profile({ upstreamIdentities: [id("rg-sand")] }), files, "/x/profiles")).toThrow("must be in the resource group rg-switchboard");
     const otherSubscription = id("rg-switchboard").replace("/subscriptions/sub/", "/subscriptions/other/");

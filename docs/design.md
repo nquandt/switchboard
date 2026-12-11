@@ -89,7 +89,7 @@ only what the policy gives that person.
 
 Orchestra becomes an upstream of switchboard. Its tools show up as `orchestra__*` next to GitHub and others, and a
 sandbox needs one MCP server instead of two. Switchboard then passes the caller facts on to Orchestra with its own
-token and `x-switchboard-*` headers, the same pattern as Sand's relay (platform AB#10).
+token and `x-switchboard-*` headers, the same pattern as Sand's relay.
 
 Orchestra does not call switchboard. Its lead sessions are Sand sessions, so they come through Sand's relay like any
 other agent. There is no `service:` owner kind and no third adapter (platform `docs/adr/0005-one-bot-for-each-team.md`).
