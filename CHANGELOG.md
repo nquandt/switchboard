@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Docs: a manual release run needs `--ref v<tag>` (the environment `poc` accepts only tag refs); the masked profile
+  fields include `publicUrl`; the federated credential is `switchboard-poc-public`; README names Sand's gateway (not
+  its service relay), the current version and the missing folders; design.md no longer links Sand pull requests of
+  its former repository.
+
 ## 0.13.0
 
 The first release from the public repository nquandt/switchboard, deployed by GitHub-hosted runners.

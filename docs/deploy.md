@@ -187,7 +187,7 @@ delete). Switchboard recovers it when an admin uses the name again.
 
 ```sh
 bun scripts/deploy.ts --config <profile> --dry-run                   # the plan, no Azure call
-bun scripts/deploy.ts --config <profile> --image-tag v0.11.1         # a release: its images are in the registry
+bun scripts/deploy.ts --config <profile> --image-tag v0.13.0         # a release: its images are in the registry
 bun scripts/deploy.ts --config <profile> --build local               # no CI: build the missing images here
 ```
 
@@ -195,7 +195,7 @@ The steps, each safe to run again:
 
 1. The Entra checks.
 2. The images, before the first change in Azure. The deploy builds nothing in Azure. The tag is `imageTag`
-   (`--image-tag`, a release such as `v0.11.1`), else the short commit of this checkout. The images are
+   (`--image-tag`, a release such as `v0.13.0`), else the short commit of this checkout. The images are
    `switchboard:<tag>`, and `azure-devops-mcp:<tag>` with `azureDevOpsSidecar`, and `mcp-tunnel:<tag>` with
    `mcpHosts`. An image that is in the registry is used as it is. A missing image stops the deploy with the two ways
    to get it: the release workflow (a tag `v<version>`; its job `image` builds and pushes), or `--build local`.
@@ -228,8 +228,8 @@ commit first, because the build takes the files of the folder, also changes that
 release by hand, check out its tag and give the same tag:
 
 ```sh
-git checkout v0.11.1
-bun scripts/deploy.ts --config <profile> --image-tag v0.11.1 --build local
+git checkout v0.13.0
+bun scripts/deploy.ts --config <profile> --image-tag v0.13.0 --build local
 ```
 
 A new role can take some minutes before it works.
@@ -240,9 +240,8 @@ Microsoft Graph reads: the service principal needs the Graph application permiss
 
 ## The release workflow
 
-`.github/workflows/release.yml` releases and deploys switchboard, in the GitHub environment `poc`. It has two jobs:
-
-Both run on GitHub-hosted runners (`ubuntu-24.04`) and sign in to Azure with OIDC (`azure/login`).
+`.github/workflows/release.yml` releases and deploys switchboard, in the GitHub environment `poc`. It has two jobs;
+both run on GitHub-hosted runners (`ubuntu-24.04`) and sign in to Azure with OIDC (`azure/login`):
 
 - **`image`**: on a tag only. It builds the images with Docker buildx (linux/amd64, layers in the GitHub Actions
   cache) and pushes them to switchboard's registry. An image whose tag is in the registry is not built again. No ACR
@@ -253,10 +252,11 @@ Both run on GitHub-hosted runners (`ubuntu-24.04`) and sign in to Azure with OID
 
 - **A tag `v<version>`** (the version in `package.json` and the CHANGELOG): both jobs (see "Releases").
 - **A manual run** deploys a release that exists again. The job `image` does not run; the deploy stops when the
-  image is not in the registry:
+  image is not in the registry. The environment `poc` accepts only tag refs, so run the workflow on the tag
+  (`--ref`); a run on `main` is refused by the environment:
 
 ```sh
-gh workflow run release.yml -f tag=v0.10.0
+gh workflow run release.yml --ref v0.13.0 -f tag=v0.13.0
 ```
 
 The environment `poc` needs these secrets. Every setting is a secret, so that the logs show no Azure ID, resource name
@@ -275,8 +275,8 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 | `PLATFORM_DASHBOARD_URL`, `PLATFORM_DASHBOARD_AUDIENCE` | yes, optional | The platform dashboard and its app ID URI: the release registers each deploy there |
 
 Before it uses the files, the workflow masks the Azure IDs and names in them for the rest of the job: every GUID, every
-resource ID, and the profile's `subscription`, `registry`, `vaultName`, `storageName`, `entraApiClientId`, `sandAppId`
-and `webClientId`. The deploy masks the app's address before it prints it.
+resource ID, and the profile's `subscription`, `registry`, `vaultName`, `storageName`, `entraApiClientId`, `sandAppId`,
+`webClientId` and `publicUrl`. The deploy masks the app's address before it prints it.
 
 The workflow writes the three files into one folder, `$RUNNER_TEMP/deploy`: `profile.json`, the seed with the name in
 the profile's `seedConfig`, and the identities with the name in the profile's `identities`. So `seedConfig` and
@@ -345,7 +345,7 @@ The deploy app `switchboard-deploy` has roles only in `rg-switchboard`:
   it delete old images (the registry cleanup);
 - the Graph application permission `Application.Read.All` (see above).
 
-Its federated credential trusts only this repository's environment `poc`. GitHub sends the ID-based subject
+Its federated credential (`switchboard-poc-public`) trusts only this repository's environment `poc`. GitHub sends the ID-based subject
 `repo:<owner>@<owner ID>/switchboard@<repository ID>:environment:poc` when the repository uses the immutable subject
 prefix (owner and repository IDs), else `repo:<owner>/switchboard:environment:poc`.
 
@@ -434,7 +434,7 @@ billed). Each image is one manifest for linux/amd64, with no provenance or SBOM 
 
 ```sh
 # Release: set the version in package.json and the CHANGELOG, merge, then
-git tag v0.10.0 && git push origin v0.10.0
+git tag v0.13.0 && git push origin v0.13.0
 ```
 
 The setup is in "The release workflow": the environment `poc`, its secrets and the deploy app.

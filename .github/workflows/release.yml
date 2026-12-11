@@ -11,8 +11,9 @@ name: release
 #     <registry>.azurecr.io/azure-devops-mcp:v<version>     the Azure DevOps MCP sidecar, images/azure-devops-mcp/Dockerfile
 #     <registry>.azurecr.io/mcp-tunnel:v<version>           the tunnel gateway of MCP hosts, images/mcp-tunnel/Dockerfile
 #   A tag is never written twice: an image or module that is in the registry is not built or published again.
-# - A manual run deploys a release that exists again, with no build (the job "image" does not run):
-#     gh workflow run release.yml -f tag=v0.10.0
+# - A manual run deploys a release that exists again, with no build (the job "image" does not run). The environment
+#   "poc" accepts only tag refs, so run it on the tag:
+#     gh workflow run release.yml --ref v0.13.0 -f tag=v0.13.0
 #
 # Every setting is a secret of the environment "poc" (docs/deploy.md, "The release workflow"), so that the logs of a
 # public repository show no Azure ID, resource name or host name (GitHub masks secrets, not variables):

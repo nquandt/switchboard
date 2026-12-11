@@ -57,7 +57,7 @@ Sand's managed identity (tenant, `azp`, `idtyp=app`) with the app role `Switchbo
 `x-sand-*` headers. No sand plugin is needed.
 
 **Gateway, not a service relay.** A plain service relay opens only for the service that made the sandbox (`via`). A
-gateway (before Sand 0.19.0: a *platform relay*, `"platform": true`, nquandt/sand#111) opens for every sandbox with
+gateway (before Sand 0.19.0: a *platform relay*, `"platform": true`, Sand 0.11.0) opens for every sandbox with
 the credentials outside, whoever made the sandbox, and Sand writes it into the harness settings of every such sandbox. A sandbox with no
 chat session gets no `x-sand-session` and empty labels.
 
@@ -302,7 +302,7 @@ audit.
 ## Next
 
 Done in milestone 1: the SQLite store (configuration versions, sealed per-user credentials, audit with retention),
-the person API `/api/me/connections`, Sand's platform relay (nquandt/sand#111), and the image and deploy
+the person API `/api/me/connections`, Sand's platform relay (Sand 0.11.0), and the image and deploy
 (docs/deploy.md).
 
 Done in milestone 2: owners (`x-sand-principal`), OAuth connect, the person API (tools with their reason, a tool
