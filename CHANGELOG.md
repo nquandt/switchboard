@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.13.0
+
+The first release from the public repository nquandt/switchboard, deployed by GitHub-hosted runners.
+
 **Breaking (release workflow):** every setting of the environment `poc` is now a secret, so that the logs show no
 Azure ID, resource name or host name. Move the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
 `SWITCHBOARD_REGISTRY`, `SWITCHBOARD_DEPLOY_PROFILE`, `SWITCHBOARD_SEED_CONFIG`, `PLATFORM_DASHBOARD_IDS`,
