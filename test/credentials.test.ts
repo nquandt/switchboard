@@ -317,7 +317,7 @@ describe("managed-identity", () => {
 
   test("the client ID is a GUID, kept in lower case", () => {
     expect(entry).toMatchObject({ kind: "managed-identity", clientId: MI.toLowerCase(), header: "authorization", scheme: "Bearer" });
-    expect(() => parseConfig({ upstreams: [{ name: "x", url: "https://x.example.com/mcp", credential: { kind: "managed-identity", clientId: "switchboard-ado-id", resource: "r" } }] })).toThrow("GUID");
+    expect(() => parseConfig({ upstreams: [{ name: "x", url: "https://x.example.com/mcp", credential: { kind: "managed-identity", clientId: "ado-identity", resource: "r" } }] })).toThrow("GUID");
   });
 
   test("every agent identity gets a token of the same managed identity from the container endpoint, cached", async () => {

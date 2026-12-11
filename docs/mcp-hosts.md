@@ -21,7 +21,7 @@ The sidecar (`azureDevOpsSidecar`) stays as the simple option.
 - A sandbox has no simple private ingress. An outbound iroh connection avoids the question, and it is the transport
   that Sand already chose for its local agent.
 
-## Spike results (2026-12-03, sandbox group `mcp-spike` in `rg-sand`, centralus)
+## Spike results (2026-12-03, a spike sandbox group in Sand's resource group)
 
 - The disk image builds from a Dockerfile directly: `aca sandboxgroup disk create --source <dir>` (27 s, no ACR).
   The image `CMD` runs when the sandbox starts.
@@ -95,11 +95,11 @@ The sidecar (`azureDevOpsSidecar`) stays as the simple option.
 - [x] Sandbox image: ADO + adapter + `mcp-tunnel host` (`images/azure-devops-mcp-host/`).
 - [x] Switchboard: `host` on the upstream, the store of hosts, create and resume, the hello check, the control
       listener; tests (`src/hosts.ts`, `test/hosts.test.ts`).
-- [x] End to end from a local switchboard (dev mode) with a local gateway to a sandbox in `mcp-spike`.
+- [x] End to end from a local switchboard (dev mode) with a local gateway to a sandbox in the spike sandbox group.
 - [x] Deploy: the gateway as a sidecar container, the role on the sandbox group, the Bicep (profile field
       `mcpHosts`, [deploy.md](deploy.md)).
 - [x] POC test after a release (v0.9.0): `mcpHosts` in the POC profile, the disk image, a test upstream with `host`.
-- [x] Move the `ado` upstream of the POC to a host (owner decision 2026-12-04).
+- [x] Move the `ado` upstream of the POC to a host (done 2026-12-04).
 - [ ] Turn off the ADO sidecar in the POC profile (`azureDevOpsSidecar`) after some use; the sidecar is the rollback
       while it runs.
 

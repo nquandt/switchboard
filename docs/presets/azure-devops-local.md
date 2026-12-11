@@ -51,7 +51,7 @@ The permission has no tool scopes: a person has all of their own Azure DevOps ri
 
 Azure DevOps cannot add an Entra agent identity as a user of an organization (`VS403283: Could not add user`). So agent identities share one user-assigned managed identity of switchboard, and the rules of each agent identity limit the tools and the arguments (for example `project`).
 
-1. Create a user-assigned managed identity, for example `switchboard-ado-id`, in switchboard's own resource group: `az identity create -g rg-switchboard -n switchboard-ado-id`.
+1. Create a user-assigned managed identity, for example `<ado identity>`, in switchboard's own resource group: `az identity create -g <resource-group> -n <ado identity>`.
 2. Assign it to switchboard's container app: deploy with `--upstream-identities <its resource ID>` (parameter `upstreamIdentityIds`).
 3. In Azure DevOps, **Organization settings > Users > Add users**: the managed identity, access level Basic.
 4. In each project: a group with the permissions the agents need (for example Read and Contribute to pull requests on the repositories), with the managed identity in it. Give it no more: that access is the outer limit for every agent identity. Also give the group "View project-level information" in the security of the project: a new group does not have it, and without it Azure DevOps hides the project (`TF401019`).

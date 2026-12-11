@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+- Docs: no work item IDs and no names of the owner's own Azure resources (resource group, Azure DevOps identity, deploy app,
+  federated credential, region) in the docs and presets; placeholders such as `<resource-group>` and `<ado identity>`
+  instead.
 - Docs: a manual release run needs `--ref v<tag>` (the environment `poc` accepts only tag refs); the masked profile
-  fields include `publicUrl`; the federated credential is `switchboard-poc-public`; README names Sand's gateway (not
+  fields include `publicUrl`; the federated credential of the public repository is documented; README names Sand's gateway (not
   its service relay), the current version and the missing folders; design.md no longer links Sand pull requests of
   its former repository.
 
@@ -41,7 +44,7 @@ Azure ID, resource name or host name. Move the variables `AZURE_CLIENT_ID`, `AZU
 
 ## 0.12.0
 
-- Audit of admin changes (AB#13): an admin set or delete of an agent identity's credential is an audit record
+- Audit of admin changes: an admin set or delete of an agent identity's credential is an audit record
   (`admin.credential.put`, `admin.credential.delete`), and so is each saved configuration version
   (`admin.config.save`, from `PUT /api/admin/config` and the upstream put and delete), with the admin, the target,
   the new version and `basedOn`. Never a value. A failure of the audit does not fail the request. Before, these went
@@ -126,15 +129,15 @@ Switchboard deploys alone (platform ADR 0008): its own resource group, registry,
 
 **Breaking (deploy and address):**
 
-- The POC moved from `rg-switchboard-poc` to `rg-switchboard`, so the URL is new. Consumers that use the old URL
+- The POC moved to a new resource group, so the URL is new. Consumers that use the old URL
   break until they change it: **Sand** (the `gateway` URL in Sand's POC profile; Sand redeploys). People's harnesses
   that have the old `/mcp` URL need the new one.
-- New resources, all in `rg-switchboard`: switchboard's own registry (was Sand's registry), vault and storage
-  account (were in Sand's resource group), the identities `switchboard-id` and `switchboard-ado-id`. The vault secrets and keys
+- New resources, all in switchboard's resource group: switchboard's own registry (was Sand's registry), vault and storage
+  account (were in Sand's resource group), switchboard's identity and the Azure DevOps identity of agent identities. The vault secrets and keys
   (backup and restore, the same versions) and the SQLite replica were copied.
-- The `ado` upstream's agent credential uses the new managed identity `switchboard-ado-id` (it replaces
-  `sand-ado-mcp-id` in `rg-sand`). Until an Azure DevOps administrator adds it to the organization and to the project
-  group of `sand-ado-mcp-id`, agent calls to Azure DevOps fail. People's own calls (`entra`, on-behalf-of) work.
+- The `ado` upstream's agent credential uses a new managed identity in switchboard's resource group (it replaces
+  the one in Sand's resource group). Until an Azure DevOps administrator adds it to the organization and to the project
+  group of the old identity, agent calls to Azure DevOps fail. People's own calls (`entra`, on-behalf-of) work.
 - The deploy refuses a registry or an `upstreamIdentities` entry outside the resource group of the profile.
 
 **Other changes:**
@@ -146,7 +149,7 @@ Switchboard deploys alone (platform ADR 0008): its own resource group, registry,
   `deploy.yml` is removed.
 - The release builds `mcp-tunnel` only when its sources change. It tags the image `mcp-tunnel:src-<hash>`, and
   copies that image to the new release tag with `az acr import` when the tag is already in the registry.
-- The Azure DevOps presets name `switchboard-ado-id` as the example identity.
+- The Azure DevOps presets name an example identity in switchboard's resource group.
 
 ## 0.9.0
 

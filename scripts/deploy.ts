@@ -46,7 +46,7 @@
  * the files), with the `aca` program (about 8 minutes), and prints the `host` object for the upstream configuration.
  *
  * One resource group (platform ADR 0008, "each product deploys alone"): everything that switchboard runs on is in the
- * resource group of the profile, rg-switchboard for the POC: the environment, the container registry, the identities
+ * resource group of the profile: the environment, the container registry, the identities
  * (switchboard's own and those of managed-identity credentials), the vault and the storage. The deploy refuses a
  * registry or an upstream identity in another resource group.
  *

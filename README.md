@@ -144,8 +144,8 @@ name the break and the consumers it affects (platform ADR 0008).
 | --- | --- | --- |
 | Sand | 0.17.0 | An external gateway (the `gateway` object of Sand's profile) with switchboard's URL |
 
-Switchboard 0.10.0 moved to its own resource group `rg-switchboard` with a new URL
-(`https://switchboard.<environment domain>.centralus.azurecontainerapps.io`). Sand's profile needs the new gateway URL.
+Switchboard 0.10.0 moved to its own resource group with a new URL
+(`https://switchboard.<environment domain>.<region>.azurecontainerapps.io`). Sand's profile needs the new gateway URL.
 
 ## Connect
 
