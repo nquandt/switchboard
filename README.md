@@ -4,7 +4,7 @@ Switchboard is a central MCP gateway. Agents and engineers' harnesses connect to
 Switchboard joins the tools of the upstream MCP servers, adds the credential of the person on the way out, applies
 one policy and audits every call. It behaves the same on every interface.
 
-It works with [sand](https://github.com/nquandt/sand) through Sand's service relay, with any harness that speaks
+It works with [sand](https://github.com/nquandt/sand) as Sand's MCP gateway, with any harness that speaks
 remote MCP, and is meant to serve [orchestra](https://github.com/nquandt/orchestra) later. It imports code from
 none of them. See [docs/design.md](docs/design.md).
 
@@ -25,7 +25,7 @@ none of them. See [docs/design.md](docs/design.md).
 | Explorer web app at `/app/`: your tools and why, try a tool, connect accounts, your history, harness setup | Done |
 | Audit in SQLite and as JSON lines | Done |
 | Image and Azure deploy (scale to zero, Litestream, writer handoff, Key Vault) | Done, see [docs/deploy.md](docs/deploy.md) |
-| Bicep module and releases (`switchboard:v<version>` and the module in the private registry, for Sand) | Done |
+| Bicep module and releases (`switchboard:v<version>` and the module in switchboard's own registry, built by GitHub Actions) | Done |
 | Credentials by owner (`credentials` with owner patterns); `entra` (on-behalf-of, connect, or the agent identity's own token), `github-app` and `managed-identity` | Done, see [docs/mcp-credentials.md](docs/mcp-credentials.md) |
 | Agent identities: their own app token on the direct interface (`Switchboard.Agent`), read-mostly rules (`denyTools`) | Done |
 | OAuth discovery and client registration (the MCP authorization spec) | Done |
@@ -66,6 +66,11 @@ src/vendor/         platform-status.ts, copied from nquandt/platform dashboard/s
 scripts/deploy.ts   The deploy to Azure Container Apps
 scripts/preset-docs.ts  Writes docs/presets/ from presets/
 scripts/rules-doc.ts    Writes docs/rules.md from the schema of the rules
+scripts/registry-cleanup.ts  Keeps the registry in its storage (run by the release before the deploy)
+scripts/sandbox-disk.sh     Makes the disk image of MCP hosts (docs/mcp-hosts.md)
+presets/            The preset data (GitHub, Azure DevOps, Atlassian)
+images/             The sidecar and MCP host images (azure-devops-mcp, azure-devops-mcp-host, mcp-tunnel)
+tunnel/             mcp-tunnel (Rust): the iroh tunnel between switchboard and its MCP hosts
 web/                The explorer web app (React and Vite), served under /app/
 infra/              The Bicep module of the service (also published for Sand)
 Dockerfile          The image
@@ -121,7 +126,7 @@ reload and sends the API to the service on port 8080.
 ## Compatibility
 
 `GET /v1/version` (no sign-in) gives the deployed version, the API version of switchboard and what this version needs
-from the other products: `{ "version": "0.10.0", "api": 1, "requires": {} }`.
+from the other products: `{ "version": "0.13.0", "api": 1, "requires": {} }`.
 
 | Product | Lowest version that switchboard needs | API version |
 | --- | --- | --- |
