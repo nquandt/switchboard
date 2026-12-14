@@ -3,8 +3,8 @@
  * its upstream with the credential of the person. A tool is `<upstream>__<tool>`.
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
-import type { Caller } from "./auth.ts";
-import { tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
+import { userOwner, type Caller } from "./auth.ts";
+import { credentialFor, tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
 import { matchesAny } from "./pattern.ts";
 import type { KnownTool } from "./lint.ts";
 import { CredentialMissing, credentialHeaders, type AccessTokens, type CredentialStore } from "./credentials.ts";
@@ -180,7 +180,11 @@ export class Gateway {
     );
   }
 
-  async callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  /**
+   * Call a tool for the caller. `appUrl` is the public address of switchboard (no `/` at the end): with it, a
+   * `credential_missing` result gives the page of the web app where the upstream is connected (connectLink).
+   */
+  async callTool(caller: Caller, name: string, args: Record<string, unknown>, options: { appUrl?: string } = {}): Promise<ToolResult> {
     const started = this.now();
     const split = name.indexOf(SEPARATOR);
     const upstreamName = split > 0 ? name.slice(0, split) : "";
@@ -227,7 +231,7 @@ export class Gateway {
     try {
       tools = await this.upstreamTools(caller, upstream.config, upstream.client);
     } catch (error) {
-      return this.failure(error, record);
+      return this.failure(error, record, caller, upstream.config, options.appUrl);
     }
     const tool = tools.find((candidate) => candidate.name === toolName);
     if (!tool) {
@@ -243,7 +247,7 @@ export class Gateway {
       record(result.isError ? "tool_error" : "ok", tier);
       return result;
     } catch (error) {
-      return this.failure(error, (outcome) => record(outcome, tier));
+      return this.failure(error, (outcome) => record(outcome, tier), caller, upstream.config, options.appUrl);
     }
   }
 
@@ -318,10 +322,24 @@ export class Gateway {
     return [...this.upstreams.values()].map((upstream) => upstream.config);
   }
 
-  private failure(error: unknown, record: (outcome: AuditRecord["outcome"], tier: Tier | null) => void): ToolResult {
+  private failure(
+    error: unknown,
+    record: (outcome: AuditRecord["outcome"], tier: Tier | null) => void,
+    caller: Caller,
+    upstream: UpstreamConfig,
+    appUrl: string | undefined,
+  ): ToolResult {
     if (error instanceof CredentialMissing) {
       record("credential_missing", null);
-      return toolError("credential_missing", error.message);
+      const link = appUrl ? connectLink(upstream, caller, appUrl) : null;
+      if (!link) return toolError("credential_missing", error.message, { upstream: upstream.name });
+      // The default message says "connect it in switchboard first": the link replaces it. A message with a reason stays.
+      const reason = error.message === new CredentialMissing(upstream.name).message ? "" : `${error.message} `;
+      const text =
+        link.connectBy === "user"
+          ? `${reason}No connection to ${upstream.name} for this person. Ask the person to connect ${upstream.name} at ${link.connectUrl}, then call again.`
+          : `${reason}No connection to ${upstream.name} for ${caller.owner}. Only an admin of switchboard can connect it, at ${link.connectUrl}.`;
+      return toolError("credential_missing", text, { upstream: upstream.name, ...link });
     }
     if (error instanceof UpstreamError) {
       record("upstream_error", null);
@@ -387,6 +405,27 @@ export class Gateway {
     this.listing.set(key, work);
     return work;
   }
+}
+
+/**
+ * Where the owner's connection of an upstream is made, for a `credential_missing` result: the person's own connections
+ * page when the owner is the person of the call (`user:<userId>`), else the admin page of the owner (an agent identity
+ * or a service owner: only an admin connects it). Null when the credential of the upstream for this owner is not one
+ * that is connected (`static`, `github-app`, `managed-identity`, no entry), or for an agent's `entra` token (its runtime
+ * sends it, `x-switchboard-upstream-token`).
+ */
+export function connectLink(upstream: UpstreamConfig, caller: Caller, appUrl: string): { connectUrl: string; connectBy: "user" | "admin" } | null {
+  const entry = credentialFor(upstream, caller.owner);
+  if (!entry) return null;
+  const base = appUrl.replace(/\/$/, "");
+  const person = caller.userId !== null && caller.owner === userOwner(caller.userId);
+  if (person && (entry.kind === "per-user" || entry.kind === "oauth" || entry.kind === "entra")) {
+    return { connectUrl: `${base}/app/#/connections`, connectBy: "user" };
+  }
+  if (!person && (entry.kind === "per-user" || entry.kind === "oauth")) {
+    return { connectUrl: `${base}/app/#/admin/agents/${encodeURIComponent(caller.owner)}`, connectBy: "admin" };
+  }
+  return null;
 }
 
 export function toolError(code: string, message: string, details: Record<string, unknown> = {}): ToolResult {

@@ -28,6 +28,8 @@ export interface McpHandlerOptions {
   version: string;
   /** The address of the protected resource metadata, for the `WWW-Authenticate` header of a 401. */
   resourceMetadataUrl?: string;
+  /** The public address of switchboard: the base of the connect link in a `credential_missing` result. */
+  appUrl?: string;
 }
 
 export function mcpHandler(options: McpHandlerOptions): (request: Request, profile: string | null) => Promise<Response> {
@@ -88,6 +90,7 @@ function serverFor(caller: Caller, patterns: string[], options: McpHandlerOption
     const loaded = patterns.length > 0 ? loadedTools(await options.gateway.listTools(caller), patterns) : [];
     return { tools: [...loaded.map(withTier), ...META_TOOLS] };
   });
+  const callOptions = options.appUrl ? { appUrl: options.appUrl } : {};
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = request.params.arguments ?? {};
     if (request.params.name === SEARCH_TOOL) {
@@ -104,9 +107,9 @@ function serverFor(caller: Caller, patterns: string[], options: McpHandlerOption
       if (toolArgs !== undefined && (typeof toolArgs !== "object" || toolArgs === null || Array.isArray(toolArgs))) {
         return toolError("invalid_arguments", `The arguments of ${CALL_TOOL} must be an object.`);
       }
-      return options.gateway.callTool(caller, args.name, (toolArgs as Record<string, unknown> | undefined) ?? {});
+      return options.gateway.callTool(caller, args.name, (toolArgs as Record<string, unknown> | undefined) ?? {}, callOptions);
     }
-    return options.gateway.callTool(caller, request.params.name, args);
+    return options.gateway.callTool(caller, request.params.name, args, callOptions);
   });
   return server;
 }
