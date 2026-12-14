@@ -142,6 +142,21 @@ const SandboxHost = z.object({
 });
 export type SandboxHostConfig = z.infer<typeof SandboxHost>;
 
+/**
+ * The caller facts that switchboard can send to an upstream that opts in (`callerHeaders`), and their headers. The
+ * prefix `x-switchboard-` is switchboard's own: a credential header cannot use it, and switchboard never passes on a
+ * header of a caller, so only switchboard sets these headers.
+ */
+export const CALLER_HEADERS = {
+  owner: "x-switchboard-owner",
+  user: "x-switchboard-user",
+  interface: "x-switchboard-interface",
+  profile: "x-switchboard-profile",
+} as const;
+export type CallerFact = keyof typeof CALLER_HEADERS;
+export const CALLER_HEADER_PREFIX = "x-switchboard-";
+const CALLER_FACTS = Object.keys(CALLER_HEADERS) as [CallerFact, ...CallerFact[]];
+
 const Upstream = z
   .object({
   /** The namespace of the tools: `<name>__<tool>`. */
@@ -168,10 +183,18 @@ const Upstream = z
    * `http://mcp-host/mcp/<organization>`: switchboard keeps its path and sends the call through the tunnel gateway.
    */
   host: SandboxHost.optional(),
+  /**
+   * Send the caller facts to this upstream as `x-switchboard-*` headers (docs/mcp-credentials.md, "Caller facts"):
+   * `true` for all of them, or a list of `owner`, `user`, `interface`, `profile`. Not set or `false`: none.
+   */
+  callerHeaders: z.union([z.boolean(), z.array(z.enum(CALLER_FACTS)).min(1)]).optional(),
   })
   .superRefine((upstream, ctx) => {
     if (upstream.credential && upstream.credentials) ctx.addIssue({ code: "custom", message: `upstream ${upstream.name} has both credential and credentials` });
     for (const entry of upstream.credentials ?? (upstream.credential ? [upstream.credential] : [])) {
+      if ("header" in entry && entry.header.toLowerCase().startsWith(CALLER_HEADER_PREFIX)) {
+        ctx.addIssue({ code: "custom", message: `upstream ${upstream.name}: a credential header cannot start with ${CALLER_HEADER_PREFIX} (switchboard's caller facts)` });
+      }
       if (entry.kind !== "oauth") continue;
       const explicitUrls = [entry.authorizationUrl, entry.tokenUrl].filter((value) => value !== undefined).length;
       const explicit = [entry.authorizationUrl, entry.tokenUrl, entry.clientId].filter((value) => value !== undefined).length;
@@ -185,6 +208,14 @@ const Upstream = z
     credentials: credentials ?? [{ owners: ["*"], ...(credential ?? { kind: "none" as const }) }],
   }));
 export type UpstreamConfig = z.infer<typeof Upstream>;
+
+/** The caller facts this upstream gets: the facts its `callerHeaders` names. */
+export function callerFactsOf(upstream: UpstreamConfig): CallerFact[] {
+  const setting = upstream.callerHeaders;
+  if (setting === true) return [...CALLER_FACTS];
+  if (!setting) return [];
+  return CALLER_FACTS.filter((fact) => setting.includes(fact));
+}
 
 /** The credential of an upstream for this owner, or null when no entry serves the owner. */
 export function credentialFor(upstream: UpstreamConfig, owner: string): CredentialEntryConfig | null {

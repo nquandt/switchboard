@@ -27,6 +27,12 @@
   source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
   only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
   0.14.1 above 0.14.0.
+- Caller facts to upstreams (opt-in): an upstream with `callerHeaders` (`true`, or a list of `owner`, `user`,
+  `interface`, `profile`) gets `x-switchboard-owner`, `x-switchboard-user`, `x-switchboard-interface` and
+  `x-switchboard-profile` on each request. Off by default: no upstream gets a new header with no change of the
+  configuration. The values come from the checked caller, never from a request header; a credential `header` that
+  starts with `x-switchboard-` is refused. The upstream must trust the headers only from switchboard
+  (docs/mcp-credentials.md, "Caller facts").
 
 ## 0.14.1
 

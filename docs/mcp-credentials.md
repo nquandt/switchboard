@@ -164,6 +164,29 @@ variable. Set only one. A public OAuth client needs neither field.
 - `credential` (one, as now) stays valid: it means `[{ "owners": ["*"], ...credential }]`. No migration of existing
   configurations.
 - `preset`: the name of the preset it came from (section 4). Only for the admin area: the gateway does not read it.
+- `callerHeaders`: send the caller facts to this upstream as headers (below). `true` for all of them, or a list of
+  `owner`, `user`, `interface`, `profile`. Not set or `false` (the default): none.
+
+**Caller facts.** An upstream that knows who calls can log it, or apply its own limits. With `callerHeaders`,
+switchboard adds these headers to each request to that upstream (`initialize`, `tools/list`, `tools/call`):
+
+| Fact | Header | Value |
+| --- | --- | --- |
+| `owner` | `x-switchboard-owner` | the owner of the call, for example `user:<object ID>` or `agent:<name>` |
+| `user` | `x-switchboard-user` | the Entra object ID of the person behind the call. Not sent when no person is involved (an agent with no person). |
+| `interface` | `x-switchboard-interface` | the interface of the call: `sand` or `direct` |
+| `profile` | `x-switchboard-profile` | the profile of `/mcp/<profile>`. Not sent with no profile. |
+
+- An upstream with no `callerHeaders` gets none of these headers. Turning it on is a change of the configuration.
+- The values come from the caller that the adapter made after its token check, never from the request. Switchboard
+  does not pass on any header of a caller to an upstream, so a caller cannot send its own `x-switchboard-owner` to
+  an upstream. A credential `header` cannot start with `x-switchboard-`: the configuration refuses it.
+- Switchboard keeps one MCP session for each owner and set of facts, and caches the tool list the same way. Thus each
+  request carries the facts of its own caller.
+- **Trust.** The headers are facts that switchboard states, not a proof. Any client that reaches the upstream can
+  send them. An upstream must trust them only on a request that comes from switchboard: check switchboard's
+  credential (the token or key that the upstream gave to switchboard), or accept requests only from switchboard's
+  network address. An upstream that anyone else can reach must ignore the headers.
 
 Switchboard still never branches on the kind of an owner in code: the configuration matches owners by pattern, as
 the policy already matches the `owner` attribute.

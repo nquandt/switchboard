@@ -3,7 +3,8 @@
  * transport). The SDK does the protocol: version negotiation, JSON and SSE answers, the MCP session, and the types.
  * This file adds what the gateway needs around it: the credential headers of the person, one connected client for
  * each person (a new one when the credential changes), a timeout, and one reconnect when the upstream drops the
- * session.
+ * session. An upstream with `callerHeaders` gets one connected client for each person and set of caller facts (the
+ * facts are headers of the connection, so each request carries the facts of its own caller).
  */
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -25,6 +26,7 @@ export class UpstreamError extends Error {
 }
 
 interface Connection {
+  owner: string;
   /** A hash of the credential headers: a new credential needs a new connection. */
   key: string;
   client: Promise<Client>;
@@ -39,8 +41,13 @@ export class UpstreamClient {
     private readonly route?: Route,
   ) {}
 
-  async listTools(owner: string, headers: Record<string, string>): Promise<UpstreamTool[]> {
-    return this.run(owner, headers, async (client) => {
+  /**
+   * `facts`: the caller-fact headers (`x-switchboard-*`) for an upstream that opted in, else empty. They are part of
+   * the connection's identity, not only of its headers: two callers of one owner with other facts never share a
+   * connection.
+   */
+  async listTools(owner: string, headers: Record<string, string>, facts: Record<string, string> = {}): Promise<UpstreamTool[]> {
+    return this.run(owner, headers, facts, async (client) => {
       const tools: UpstreamTool[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < 20; page++) {
@@ -53,34 +60,41 @@ export class UpstreamClient {
     });
   }
 
-  async callTool(owner: string, headers: Record<string, string>, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    return this.run(owner, headers, async (client) => {
+  async callTool(owner: string, headers: Record<string, string>, name: string, args: Record<string, unknown>, facts: Record<string, string> = {}): Promise<ToolResult> {
+    return this.run(owner, headers, facts, async (client) => {
       const result = await client.callTool({ name, arguments: args }, undefined, { timeout: this.config.timeoutMs });
       return result as ToolResult;
     });
   }
 
-  /** Close the connection of this owner, for example when the credential is removed. */
+  /** Close the connections of this owner, for example when the credential is removed. */
   async forget(owner: string): Promise<void> {
-    const connection = this.connections.get(owner);
-    this.connections.delete(owner);
-    if (connection) await connection.client.then((client) => client.close()).catch(() => {});
+    const sessions = [...this.connections].filter(([, connection]) => connection.owner === owner).map(([session]) => session);
+    await Promise.all(sessions.map((session) => this.drop(session)));
   }
 
   /** Close every connection (the upstream left the configuration or changed). */
   async close(): Promise<void> {
-    await Promise.all([...this.connections.keys()].map((owner) => this.forget(owner)));
+    await Promise.all([...this.connections.keys()].map((session) => this.drop(session)));
+  }
+
+  private async drop(session: string): Promise<void> {
+    const connection = this.connections.get(session);
+    this.connections.delete(session);
+    if (connection) await connection.client.then((client) => client.close()).catch(() => {});
   }
 
   /** Run on the person's connection; when it fails for a reason of the connection, open a new one and try once more. */
-  private async run<T>(owner: string, headers: Record<string, string>, work: (client: Client) => Promise<T>): Promise<T> {
+  private async run<T>(owner: string, headers: Record<string, string>, facts: Record<string, string>, work: (client: Client) => Promise<T>): Promise<T> {
+    const entries = Object.entries(facts).sort();
+    const session = entries.length > 0 ? `${owner}\u0000${JSON.stringify(entries)}` : owner;
     for (let attempt = 0; ; attempt++) {
-      const client = await this.client(owner, headers);
+      const client = await this.client(session, owner, { ...headers, ...facts });
       try {
         return await work(client);
       } catch (error) {
         if (attempt === 0 && reconnectable(error)) {
-          await this.forget(owner);
+          await this.drop(session);
           continue;
         }
         throw this.wrap(error);
@@ -88,16 +102,16 @@ export class UpstreamClient {
     }
   }
 
-  private client(owner: string, headers: Record<string, string>): Promise<Client> {
+  private client(session: string, owner: string, headers: Record<string, string>): Promise<Client> {
     const key = createHash("sha256").update(JSON.stringify(Object.entries(headers).sort())).digest("hex");
-    const current = this.connections.get(owner);
+    const current = this.connections.get(session);
     if (current && current.key === key) return current.client;
-    if (current) void this.forget(owner);
+    if (current) void this.drop(session);
     const client = this.connect(owner, headers);
-    const connection = { key, client };
-    this.connections.set(owner, connection);
+    const connection = { owner, key, client };
+    this.connections.set(session, connection);
     client.catch(() => {
-      if (this.connections.get(owner) === connection) this.connections.delete(owner);
+      if (this.connections.get(session) === connection) this.connections.delete(session);
     });
     return client;
   }

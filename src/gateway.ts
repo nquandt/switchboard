@@ -4,7 +4,7 @@
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
 import type { Caller } from "./auth.ts";
-import { tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
+import { CALLER_HEADERS, callerFactsOf, tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
 import { matchesAny } from "./pattern.ts";
 import type { KnownTool } from "./lint.ts";
 import { CredentialMissing, credentialHeaders, type AccessTokens, type CredentialStore } from "./credentials.ts";
@@ -239,7 +239,7 @@ export class Gateway {
     if (denial) return deny(denial, tier);
     try {
       const headers = await credentialHeaders(upstream.config, caller, this.options.credentials, this.options.env, this.options.tokens, this.options.secrets);
-      const result = await upstream.client.callTool(caller.owner, headers, toolName, args);
+      const result = await upstream.client.callTool(caller.owner, headers, toolName, args, callerFactHeaders(upstream.config, caller));
       record(result.isError ? "tool_error" : "ok", tier);
       return result;
     } catch (error) {
@@ -308,8 +308,10 @@ export class Gateway {
   /** Drop the cached tools and the upstream session of this owner, after their credential for the upstream changed. */
   async forget(owner: string, upstream: string): Promise<void> {
     const key = `${upstream}\u0000${owner}`;
-    this.toolCache.delete(key);
-    this.listing.delete(key);
+    // With caller facts, a key has the facts after the owner (upstreamTools).
+    const ofOwner = (candidate: string) => candidate === key || candidate.startsWith(`${key}\u0000`);
+    for (const cached of [...this.toolCache.keys()].filter(ofOwner)) this.toolCache.delete(cached);
+    for (const running of [...this.listing.keys()].filter(ofOwner)) this.listing.delete(running);
     await this.upstreams.get(upstream)?.client.forget(owner);
   }
 
@@ -353,28 +355,38 @@ export class Gateway {
    * the listing waits for the host; explain bounds that wait (LIST_TIMEOUT_MS).
    */
   private async upstreamTools(caller: Caller, config: UpstreamConfig, client: UpstreamClient): Promise<UpstreamTool[]> {
-    const key = `${config.name}\u0000${caller.owner}`;
+    // An upstream with caller facts gets the facts of each caller: the cache and the listing are by owner and facts.
+    const facts = callerFactHeaders(config, caller);
+    const factEntries = Object.entries(facts).sort();
+    const key = `${config.name}\u0000${caller.owner}${factEntries.length > 0 ? `\u0000${JSON.stringify(factEntries)}` : ""}`;
     const cached = this.toolCache.get(key);
     if (cached && this.now() - cached.at < TOOL_CACHE_MS) return cached.tools;
     const headers = await credentialHeaders(config, caller, this.options.credentials, this.options.env, this.options.tokens, this.options.secrets);
     const stored = config.host ? this.options.hosts?.storedTools(config) : null;
     if (stored) {
       this.toolCache.set(key, { at: this.now(), tools: stored });
-      this.fetchTools(key, caller.owner, config, client, headers).catch((error: unknown) =>
+      this.fetchTools(key, caller.owner, config, client, headers, facts).catch((error: unknown) =>
         this.log(`tools/list of ${config.name} (in the background) failed: ${error instanceof Error ? error.message : "unknown error"}`),
       );
       return stored;
     }
-    return this.fetchTools(key, caller.owner, config, client, headers);
+    return this.fetchTools(key, caller.owner, config, client, headers, facts);
   }
 
   /** The real tools/list of the upstream, one at a time for each upstream and owner; it fills the cache and the store. */
-  private fetchTools(key: string, owner: string, config: UpstreamConfig, client: UpstreamClient, headers: Record<string, string>): Promise<UpstreamTool[]> {
+  private fetchTools(
+    key: string,
+    owner: string,
+    config: UpstreamConfig,
+    client: UpstreamClient,
+    headers: Record<string, string>,
+    facts: Record<string, string>,
+  ): Promise<UpstreamTool[]> {
     const running = this.listing.get(key);
     if (running) return running;
     let work: Promise<UpstreamTool[]> | undefined;
     work = (async () => {
-      const tools = await client.listTools(owner, headers);
+      const tools = await client.listTools(owner, headers, facts);
       // Not after a reload that changed this upstream, or a forget: the list may be of the old configuration.
       if (this.upstreams.get(config.name)?.client === client && this.listing.get(key) === work) {
         this.toolCache.set(key, { at: this.now(), tools });
@@ -391,4 +403,18 @@ export class Gateway {
 
 export function toolError(code: string, message: string, details: Record<string, unknown> = {}): ToolResult {
   return { content: [{ type: "text", text: message }], structuredContent: { code, message, ...details }, isError: true };
+}
+
+/**
+ * The caller-fact headers for an upstream that opted in (`callerHeaders`), else none. The values come from the
+ * caller that an adapter made after its token check, never from a header of the request: switchboard does not pass
+ * on any header of a caller to an upstream. A fact the caller does not have (no person, no profile) is left out.
+ */
+export function callerFactHeaders(upstream: UpstreamConfig, caller: Caller): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const fact of callerFactsOf(upstream)) {
+    const value = fact === "owner" ? caller.owner : fact === "user" ? caller.userId : fact === "interface" ? caller.interface : caller.profile;
+    if (value) headers[CALLER_HEADERS[fact]] = value;
+  }
+  return headers;
 }
