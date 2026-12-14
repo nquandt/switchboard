@@ -190,7 +190,7 @@ woke up, can serve any request. A gateway error is a tool result with
 A `denied` error says why, so that the agent can stop, change its plan or ask the person, and does not try the same
 work with another tool. `structuredContent` has `reason`, `tool` and `tier`; the message says the same in words and
 ends with that hint. The reasons are `no_rule` (no rule opens the upstream for the caller), `grant_expired` (a rule
-opened it, but its `expires` time is past), `profile_narrowed` (the
+opened the upstream, the tool, its tier or the arguments, but its `expires` time is past), `profile_narrowed` (the
 profile leaves out the upstream or caps the tier), `tool_not_listed` (the upstream's `tools` leave it out),
 `tool_denied` (`denyTools` of every rule that opens the upstream), `tier_too_high`, and for the argument filters
 `argument_missing`, `argument_not_allowed` and `argument_denied` (with `argument`). The message names no rule and

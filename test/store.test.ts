@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MemoryAuditSink } from "../src/audit.ts";
 import { Authenticators, DevAuth } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
+import { CredentialMissing } from "../src/credentials.ts";
 import { fileSource } from "../src/db.ts";
 import { Gateway } from "../src/gateway.ts";
 import { Sealer } from "../src/seal.ts";
@@ -47,11 +48,35 @@ describe("SQLite stores", () => {
     expect(Buffer.from(raw.sealed).toString("latin1")).not.toContain("ghp_one");
     // A sealed value moved to another owner does not open.
     db.query("UPDATE credentials SET owner = 'agent:release-bot'").run();
-    await expect(store.get("agent:release-bot", "gh")).rejects.toThrow();
+    await expect(store.get("agent:release-bot", "gh")).rejects.toThrow(CredentialMissing);
+    // A value sealed with another key (a new seal key) is a missing credential, not a failure.
+    const other = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    await expect(other.get("agent:release-bot", "gh")).rejects.toThrow("cannot be opened; connect it again");
     await store.put("user:1", "gh", "ghp_two");
     expect(store.list("user:1").map((row) => row.upstream)).toEqual(["gh"]);
     await store.delete("user:1", "gh");
     expect(await store.get("user:1", "gh")).toBeNull();
+  });
+
+  test("a call with a credential sealed with another key gets credential_missing, and a new connect works", async () => {
+    const upstream = fakeUpstream();
+    try {
+      const source = fileSource(":memory:");
+      await new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey())).put("user:1", "gh", "ghp_one");
+      const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+      const config = parseConfig({ upstreams: [{ name: "gh", url: upstream.url, credential: { kind: "per-user" } }], rules: [{ upstreams: ["gh"] }] });
+      const audit = new MemoryAuditSink();
+      const gateway = new Gateway({ config, credentials, audit, log: () => {} });
+      const caller = { owner: "user:1", userId: "1", interface: "direct", attributes: { interface: "direct", owner: "user:1" }, profile: null, requestId: null };
+      const result = await gateway.callTool(caller, "gh__search", {});
+      expect(result.structuredContent).toMatchObject({ code: "credential_missing" });
+      expect(audit.records.at(-1)).toMatchObject({ outcome: "credential_missing" });
+      expect(upstream.calls).toEqual([]);
+      await credentials.put("user:1", "gh", "ghp_two");
+      expect((await gateway.callTool(caller, "gh__search", {})).isError).toBeFalsy();
+    } finally {
+      upstream.stop();
+    }
   });
 
   test("a credential stored before owners still opens after the migration", async () => {

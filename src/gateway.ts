@@ -8,7 +8,7 @@ import { credentialFor, tierRank, type Config, type Tier, type UpstreamConfig } 
 import { matchesAny } from "./pattern.ts";
 import type { KnownTool } from "./lint.ts";
 import { CredentialMissing, credentialHeaders, type AccessTokens, type CredentialStore } from "./credentials.ts";
-import { argumentDenial, DENIED_HINT, denyingRules, explainGrants, toolLimits, type ToolLimit, toolAllowed, toolDenial, toolGrant, toolTier, upstreamDenial, type Denial, type GrantReason } from "./policy.ts";
+import { argumentDenial, DENIED_HINT, denyingRules, explainGrants, toolLimits, type ToolLimit, toolAllowed, toolDenial, toolExpiredDenial, toolGrant, toolTier, upstreamDenial, type Denial, type GrantReason } from "./policy.ts";
 import { UpstreamClient, UpstreamError, type Fetch, type Route, type ToolResult, type UpstreamTool } from "./upstream.ts";
 import type { Hosts } from "./hosts.ts";
 import type { SecretStore } from "./secrets.ts";
@@ -239,7 +239,7 @@ export class Gateway {
       return toolError("unknown_tool", `no tool ${name}`);
     }
     const tier = toolTier(upstream.config, tool.name, tool.annotations);
-    const denial = toolDenial(upstream.config, tool.name, name, tier, reason) ?? argumentDenial(reason, name, tier, args);
+    const denial = this.denial(caller, upstream.config, tool.name, name, tier, reason, args);
     if (denial) return deny(denial, tier);
     try {
       const headers = await credentialHeaders(upstream.config, caller, this.options.credentials, this.options.env, this.options.tokens, this.options.secrets);
@@ -280,7 +280,7 @@ export class Gateway {
       }
     }
     if (tier === null) return { decision: "error", tier: null, message: "the tools of this caller are not listed: give the tier of the tool" };
-    const denial = toolDenial(upstream.config, toolName, name, tier, reason) ?? argumentDenial(reason, name, tier, args);
+    const denial = this.denial(caller, upstream.config, toolName, name, tier, reason, args);
     if (denial) return denied(denial, tier);
     const rules = reason.parts.filter((part) => !matchesAny(part.denyTools, name) && tierRank(tier) <= tierRank(part.tier)).map((part) => part.rule);
     return { decision: "allowed", tier, message: `Allowed: ${name} (${tier}) with these arguments.`, rules };
@@ -307,6 +307,18 @@ export class Gateway {
       }),
     );
     return { tools, errors };
+  }
+
+  /**
+   * Why the policy refuses this call, or null. When a rule that has ended would allow it (a higher tier, a tool or
+   * arguments that only that rule opened), the reason is `grant_expired`, not the refusal of the rules that remain.
+   */
+  private denial(caller: Caller, upstream: UpstreamConfig, tool: string, qualified: string, tier: Tier, reason: GrantReason, args: Record<string, unknown>): Denial | null {
+    const denial = toolDenial(upstream, tool, qualified, tier, reason) ?? argumentDenial(reason, qualified, tier, args);
+    if (!denial || denial.reason === "tool_not_listed") return denial;
+    const before = explainGrants(this.current, caller.attributes, caller.profile, null).get(upstream.name);
+    if (before && !(toolDenial(upstream, tool, qualified, tier, before) ?? argumentDenial(before, qualified, tier, args))) return toolExpiredDenial(qualified);
+    return denial;
   }
 
   /** Drop the cached tools and the upstream session of this owner, after their credential for the upstream changed. */
