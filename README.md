@@ -25,7 +25,7 @@ none of them. See [docs/design.md](docs/design.md).
 | Explorer web app at `/app/`: your tools and why, try a tool, connect accounts, your history, harness setup | Done |
 | Audit in SQLite and as JSON lines | Done |
 | Image and Azure deploy (scale to zero, Litestream, writer handoff, Key Vault) | Done, see [docs/deploy.md](docs/deploy.md) |
-| Bicep module and releases (`switchboard:v<version>` and the module in GitHub Container Registry, built by GitHub Actions) | Done |
+| Bicep module and releases (the images `ghcr.io/nquandt/<image>:v<version>`, built by GitHub Actions; the deploy reads the module from the tag) | Done |
 | Credentials by owner (`credentials` with owner patterns); `entra` (on-behalf-of, connect, or the agent identity's own token), `github-app` and `managed-identity` | Done, see [docs/mcp-credentials.md](docs/mcp-credentials.md) |
 | Agent identities: their own app token on the direct interface (`Switchboard.Agent`), read-mostly rules (`denyTools`) | Done |
 | OAuth discovery and client registration (the MCP authorization spec) | Done |
@@ -41,6 +41,9 @@ none of them. See [docs/design.md](docs/design.md).
 src/config.ts       The configuration (upstreams, rules) and its schema
 src/auth.ts         The interface adapters (sand, direct, dev) that turn a call into a Caller
 src/mcp.ts          The MCP endpoint (MCP SDK Server, stateless)
+src/toolbox.ts      The toolbox: `load` patterns, `tool_search` and `call_tool`
+src/server.ts       The HTTP router: /mcp, /api, /app, /connect/callback, /healthz, /ready, /v1/version, sign-in metadata
+src/startup.ts      The public address check and the wait for the writer at the start
 src/gateway.ts      Tool join, routing and policy checks
 src/policy.ts       Rules, tool tiers and argument filters
 src/lint.ts         The checks of a configuration (warnings) and the preview of a change
@@ -58,7 +61,9 @@ src/oauth.ts        OAuth connect: the authorization code flow with PKCE, token 
 src/discovery.ts    OAuth discovery (RFC 9728, RFC 8414) and client registration (RFC 7591)
 src/tokens.ts       The token broker: oauth, entra (on-behalf-of, agent tokens) and github-app tokens
 src/presets.ts      Presets of well-known servers (data in presets/)
+src/hosts.ts        MCP hosts: one sandbox for each owner and upstream, reached through the tunnel gateway
 src/pattern.ts      Owner and tool patterns (`*`, `prefix*`, exact)
+src/audit.ts        Audit records
 src/adapter/        The MCP adapter: stdio MCP servers behind HTTP, no dependencies (docs/adapter.md)
 src/handoff/        One SQLite writer with Litestream and a blob lease (copied from orchestra)
 src/platform.ts     The status endpoint for the platform dashboard (optional)
@@ -71,9 +76,8 @@ presets/            The preset data (GitHub, Azure DevOps, Atlassian)
 images/             The sidecar and MCP host images (azure-devops-mcp, azure-devops-mcp-host, mcp-tunnel)
 tunnel/             mcp-tunnel (Rust): the iroh tunnel between switchboard and its MCP hosts
 web/                The explorer web app (React and Vite), served under /app/
-infra/              The Bicep module of the service (also published for Sand)
+infra/              The Bicep module of the service (not published: the deploy reads it from the tag)
 Dockerfile          The image
-src/audit.ts        Audit records
 test/               Tests with a fake upstream
 ```
 
@@ -119,13 +123,16 @@ reload and sends the API to the service on port 8080.
 | `SWITCHBOARD_IDENTITIES` | The agent identities switchboard knows: the JSON of Sand's `SAND_IDENTITIES` (or a list of `{ name, clientId }`). An identity's own app token with the app role `Switchboard.Agent` is the owner `agent:<name>` on the direct interface. |
 | `SWITCHBOARD_CLIENT_SECRET` | A client secret of the API app registration, for on-behalf-of and the Entra connect of `entra` upstreams. Not set: the managed identity signs in as the app through a federated credential (Azure). |
 | `SWITCHBOARD_DEV_AUTH` | `1`: trust `x-sand-principal` / `x-sand-user` / `x-switchboard-user` (and `x-switchboard-roles`) with no token, and a seal key for the run if none is set. Development only; the dev user of the web app is an admin. |
+| `SWITCHBOARD_MCP_GATEWAY` | The address of the tunnel gateway of MCP hosts (`http://127.0.0.1:8092`). Set: MCP hosts are on ([docs/mcp-hosts.md](docs/mcp-hosts.md)). The deploy sets it with `mcpHosts`. |
+| `SWITCHBOARD_CONTROL_PORT`, `SWITCHBOARD_CONTROL_TOKEN` | With MCP hosts: the port of the hello check on 127.0.0.1 (default 8093) and the token that the gateway sends to it. |
+| `SWITCHBOARD_IMAGE_TAG` | The image tag, shown by `/healthz` and `/v1/version` as `imageTag`. The image sets it. |
 | `PLATFORM_STATUS_KEY`, `PLATFORM_DASHBOARD_IDS` | Optional: the status endpoint for the platform dashboard (iroh, `platform/status/1`): its key (64 hexadecimal characters) and the dashboard endpoint IDs that may ask. Either missing: off. See docs/deploy.md, "The platform dashboard". |
 | `PORT` | Default 8080. |
 
 ## Compatibility
 
 `GET /v1/version` (no sign-in) gives the deployed version, the API version of switchboard and what this version needs
-from the other products: `{ "version": "0.13.0", "api": 1, "requires": {} }`.
+from the other products: `{ "version": "0.14.1", "api": 1, "requires": {}, "imageTag": "v0.14.1" }` (`imageTag` only in an image).
 
 | Product | Lowest version that switchboard needs | API version |
 | --- | --- | --- |

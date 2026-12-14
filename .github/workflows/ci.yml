@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       # The tool versions come from mise.toml. mise-action installs mise and caches the tools between runs.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
@@ -39,3 +39,28 @@ jobs:
           echo "$BICEP_SHA256  $RUNNER_TEMP/bicep" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bicep"
           "$RUNNER_TEMP/bicep" build infra/switchboard.bicep --stdout > /dev/null
+
+  # The tunnel (mcp-tunnel: the gateway sidecar and the MCP host). Before this job, only a release built it. Not a
+  # required check: the ruleset requires `test`. Rust: the stable toolchain of the runner (the images use rust:1-alpine).
+  tunnel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            tunnel/target
+          key: tunnel-${{ runner.os }}-${{ hashFiles('tunnel/Cargo.lock') }}
+          restore-keys: tunnel-${{ runner.os }}-
+      - name: cargo test
+        working-directory: tunnel
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: rustc --version && cargo test --locked

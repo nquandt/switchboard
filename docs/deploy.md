@@ -237,13 +237,13 @@ Microsoft Graph reads: the service principal needs the Graph application permiss
 ## The release workflow
 
 `.github/workflows/release.yml` releases and deploys switchboard, in the GitHub environment `poc`. It has two jobs;
-both run on GitHub-hosted runners (`ubuntu-24.04`) and sign in to Azure with OIDC (`azure/login`):
+both run on GitHub-hosted runners (`ubuntu-24.04`):
 
 - **`image`**: on a tag only. It builds the images with Docker buildx (linux/amd64, layers in the GitHub Actions
-  cache) and pushes them to GHCR (`ghcr.io/nquandt/<image>`) with the workflow's token (`packages: write`). An image whose tag
+  cache) and pushes them to GHCR (`ghcr.io/nquandt/<image>`) with the workflow's token (`packages: write`). It does not sign in to Azure. An image whose tag
   is in GHCR is not built again.
-- **`release`**, after `image`: the type check and the tests, the module, the deploy of that
-  tag, and the platform dashboard. The Azure CLI is on the runner; `az bicep` uses a Bicep binary that the workflow
+- **`release`**, after `image`: it signs in to Azure with OIDC (`azure/login`), then the type check and the tests, the
+  module build, the deploy of that tag, and the platform dashboard. The Azure CLI is on the runner; `az bicep` uses a Bicep binary that the workflow
   checks against its SHA-256.
 
 - **A tag `v<version>`** (the version in `package.json` and the CHANGELOG): both jobs (see "Releases").
@@ -260,7 +260,7 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 
 | Name | Secret | What |
 | --- | --- | --- |
-| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | yes | The deploy app `<deploy app>` (OIDC; these are IDs, not credentials). Both jobs sign in with it: the same federated credential (environment `poc`) |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | yes | The deploy app `<deploy app>` (OIDC; these are IDs, not credentials). The job `release` signs in with it (federated credential of the environment `poc`) |
 | `SWITCHBOARD_DEPLOY_PROFILE` | yes | The profile, JSON text |
 | `SWITCHBOARD_SEED_CONFIG` | yes | The seed configuration, JSON text |
 | `SWITCHBOARD_IDENTITIES` | yes, optional | The agent identities, in the format of Sand's `SAND_IDENTITIES` |
@@ -376,6 +376,9 @@ an existing Container Apps environment and makes switchboard's own Key Vault:
 | Parameter | |
 | --- | --- |
 | `environmentId` | where it runs |
+| `prefix`, `appName` | the names (default `switchboard`) |
+| `entraApiClientId`, `tenantId`, `sandAppId`, `webClientId` | the API app, the tenant (default: the tenant of the deploy), Sand's managed identity and the explorer's app registration |
+| `identities`, `upstreamIdentityIds` | the agent identities (JSON text) and the user-assigned managed identities of `managed-identity` credentials |
 | `image`, `imageTag` | the image, such as `ghcr.io/nquandt/switchboard:v0.1.0` |
 | `vaultName` | switchboard's Key Vault, in this resource group. Empty: a generated name |
 | `storageName` | the storage account of the SQLite replica, in this resource group. Empty: a generated name |
@@ -383,11 +386,13 @@ an existing Container Apps environment and makes switchboard's own Key Vault:
 | `seedConfig`, `staticSecrets` | the configuration seed (JSON text) and the variables of static credentials |
 | `publicUrl` | `SWITCHBOARD_PUBLIC_URL`. Empty: `https://<appName>.<default domain of the environment>` (read from `environmentId`) |
 | `deployApp` | `false`: the identity, the store, the vault and the roles only; `true`: also the container app |
-| `minReplicas`, `syncInterval`, `auditDays`, `cpu`, `memory` | as the profile |
-| `azureDevOpsSidecar`, `azureDevOpsMcpImage` | the Azure DevOps MCP sidecar |
+| `minReplicas`, `syncInterval`, `auditDays` | as the profile |
+| `cpu`, `memory` | the size of the switchboard container (default `0.25`, `0.5Gi`). Not a profile field |
+| `azureDevOpsSidecar`, `azureDevOpsMcpImage`, `azureDevOpsMcpPort` | the Azure DevOps MCP sidecar (port 8090) |
 | `mcpHostsGroup`, `mcpTunnelImage` | MCP hosts: the sandbox group (empty: off) and the image of the tunnel gateway (empty: `mcp-tunnel` of the release) |
+| `platformDashboardIds` | the platform dashboard's endpoint IDs (`PLATFORM_DASHBOARD_IDS`) |
 
-Outputs: `url`, `mcpUrl`, `fqdn`, `publicUrl`, `identityPrincipalId`, `identityClientId`, `storageName`, `vaultName`, `vaultUri`,
+Outputs: `url`, `mcpUrl`, `fqdn`, `publicUrl`, `identityId`, `identityPrincipalId`, `identityClientId`, `storageName`, `vaultName`, `vaultUri`,
 `sandboxGroupName`.
 No parameter is a secret. The container app always gets `SWITCHBOARD_SECRETS_VAULT`. The seal key and each static
 secret must be in the vault before the second step. Deploy it twice (`deployApp` false, then true): a new role takes
@@ -395,7 +400,7 @@ time before the container app can use it.
 
 ## Releases
 
-The images and the module are public packages in GitHub Container Registry (`ghcr.io/nquandt`), not in Azure. A tag `v<version>` (the version
+The images are public packages in GitHub Container Registry (`ghcr.io/nquandt`), not in Azure. The module is not published. A tag `v<version>` (the version
 in `package.json`) runs `.github/workflows/release.yml`. It writes these with the same tag, never writes a tag twice
 (a tag that is in GHCR is not built or published again), and then deploys the tag (see "The release
 workflow"):
