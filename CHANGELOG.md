@@ -6,7 +6,6 @@
   time the rule grants nothing; the other rules still apply. A call that only that rule opened is denied with the
   reason `grant_expired`. The checks warn about an ended rule (`rule_expired`), and a rule that ends first does not
   cover another rule (`rule_adds_nothing`, `rule_covered`).
-
 - Audit: an admin's start of a sign-in (OAuth connect) for an agent or service owner is a record
   `admin.credential.connect` (the admin, the target owner and the upstream). Before, only the log had it; the put and
   delete of a secret were already audited.
@@ -20,7 +19,6 @@
 - OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
   read the old tokens while the first refresh ran. Before, the second call could refresh again with the old refresh
   token; an upstream that rotates refresh tokens then refused it, and the connection was removed.
-
 - Docs checked against the code: the module is not published (README, deploy.md, the `azure-devops-local` preset); the
   job `image` of the release does not sign in to Azure; deploy.md lists every module parameter and output, and `cpu`
   and `memory` are not profile fields; README lists the MCP host variables, `SWITCHBOARD_IMAGE_TAG` and the missing
@@ -53,6 +51,10 @@
 - Upgrade notes: `docs/upgrade.md` (the procedure) and `docs/upgrades/unreleased.md` (what an operator must do or may
   do for the changes that have no version yet). Each version after 0.14.1 has a note `docs/upgrades/<version>.md`; a
   test checks that it is there and complete.
+- Upgrade notes for the changes after them: a credential `header` that starts with `x-switchboard-` (change it
+  before the deploy), `callerHeaders`, the kill switch and `admin.credential.delete_all`, the base images by digest,
+  `connectUrl` and `connectBy` in `credential_missing`, `grant_expired` for a tool that only an ended rule allowed,
+  and `credential_missing` for a credential that does not open. The Unreleased list has no empty lines.
 
 ## 0.14.1
 
