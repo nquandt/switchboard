@@ -30,7 +30,7 @@ The Azure DevOps organization must be connected to Microsoft Entra ID. Have only
 
 ### 2. The sidecar
 
-Deploy switchboard with the sidecar on (parameter `azureDevOpsSidecar` of infra/switchboard.bicep, `azureDevOpsSidecar` in the deploy profile, or `switchboard.azureDevOpsSidecar` in Sand's profile). The deploy adds the container `azure-devops-mcp` with the image `azure-devops-mcp:<switchboard release>` from the same registry. It listens on 127.0.0.1:8090 only: nothing outside the container app can call it. It keeps a token only in memory, in the server process of that token, which stops after 5 minutes with no request. The sidecar has no organization of its own: the upstream URL names it, `http://127.0.0.1:8090/mcp/<organization>`.
+Deploy switchboard with the sidecar on (`azureDevOpsSidecar` in the deploy profile, or the parameter `azureDevOpsSidecar` of infra/switchboard.bicep). The deploy adds the container `azure-devops-mcp` with the image `ghcr.io/nquandt/azure-devops-mcp:<switchboard release>`. It listens on 127.0.0.1:8090 only: nothing outside the container app can call it. It keeps a token only in memory, in the server process of that token, which stops after 5 minutes with no request. The sidecar has no organization of its own: the upstream URL names it, `http://127.0.0.1:8090/mcp/<organization>`.
 
 ### 3. Organization
 

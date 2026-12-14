@@ -505,7 +505,7 @@ export function sameRegion(a: string | undefined, b: string): boolean | undefine
   return norm(a) === norm(b);
 }
 
-/** The module that makes switchboard in an environment; the same file that a release publishes for Sand. */
+/** The module that makes switchboard in an environment. Not published: the deploy reads it from this checkout (the tag). */
 export const MODULE = resolve(import.meta.dir, "..", "infra", "switchboard.bicep");
 
 export interface ModuleIds {
