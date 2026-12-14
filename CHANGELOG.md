@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Audit: an admin's start of a sign-in (OAuth connect) for an agent or service owner is a record
+  `admin.credential.connect` (the admin, the target owner and the upstream). Before, only the log had it; the put and
+  delete of a secret were already audited.
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not

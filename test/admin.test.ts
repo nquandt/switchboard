@@ -324,6 +324,32 @@ describe("admin API", () => {
     expect(JSON.stringify(entries.body)).not.toContain(secret);
   });
 
+  test("an admin's sign-in for an agent identity is audited when it starts, with the admin and the target", async () => {
+    const { call, audit } = await setup();
+    const current = await call("GET", "/api/admin/config", admin);
+    const upstream = current.body.config.upstreams[0];
+    const oauth = { owners: ["agent:*"], kind: "oauth", authorizationUrl: "https://login.example.com/authorize", tokenUrl: "https://login.example.com/token", clientId: "client-1" };
+    const saved = await call("PUT", "/api/admin/upstreams/gh", admin, { upstream: { ...upstream, credentials: [upstream.credentials[0], oauth] } });
+    expect(saved.status).toBe(200);
+    const started = await call("POST", "/api/admin/owners/agent:release-bot/connections/gh/connect", admin, {});
+    expect(started.status).toBe(200);
+    // Refused: no record.
+    expect((await call("POST", "/api/admin/owners/user:user-1/connections/gh/connect", admin, {})).status).toBe(400);
+    await audit.flush();
+    const entries = await call("GET", "/api/admin/audit?upstream=credentials", admin);
+    expect(entries.body.calls).toEqual([
+      expect.objectContaining({
+        event: "admin.credential.connect",
+        owner: "user:admin-1",
+        userId: "admin-1",
+        tool: "agent:release-bot",
+        attributes: { target: "agent:release-bot", upstream: "gh" },
+        outcome: "ok",
+      }),
+    ]);
+    expect(JSON.stringify(entries.body)).not.toContain(new URL(started.body.url).searchParams.get("state")!);
+  });
+
   test("a configuration change is audited with the admin, the new version and the version it was based on", async () => {
     const { call, audit } = await setup();
     const current = await call("GET", "/api/admin/config", admin);
