@@ -275,18 +275,29 @@ export class OAuthFlows {
     const stored = await this.options.credentials.get(owner, upstream.name);
     if (!stored) throw new CredentialMissing(upstream.name);
     let tokens = JSON.parse(stored) as TokenSet;
-    if (tokens.expiresAt !== null && tokens.expiresAt - EARLY_MS <= this.now()) {
-      if (!tokens.refreshToken) throw new CredentialMissing(upstream.name);
-      tokens = await this.refresh(owner, upstream, tokens.refreshToken);
-    }
+    if (this.ending(tokens)) tokens = await this.refresh(owner, upstream);
     return tokens.accessToken;
   }
 
-  private refresh(owner: string, upstream: UpstreamConfig, refreshToken: string): Promise<TokenSet> {
+  private ending(tokens: TokenSet): boolean {
+    return tokens.expiresAt !== null && tokens.expiresAt - EARLY_MS <= this.now();
+  }
+
+  /**
+   * One refresh at a time. The work reads the stored tokens again first: a caller that read the old tokens while
+   * another refresh ran gets the new tokens, and does not send a refresh token that the upstream rotated or refused.
+   */
+  private refresh(owner: string, upstream: UpstreamConfig): Promise<TokenSet> {
     const key = `${owner}\u0000${upstream.name}`;
     const running = this.refreshing.get(key);
     if (running) return running;
     const work = (async () => {
+      const latest = await this.options.credentials.get(owner, upstream.name);
+      if (!latest) throw new CredentialMissing(upstream.name);
+      const current = JSON.parse(latest) as TokenSet;
+      if (!this.ending(current)) return current;
+      const refreshToken = current.refreshToken;
+      if (!refreshToken) throw new CredentialMissing(upstream.name);
       let tokens: TokenSet;
       try {
         const client = await this.clientOf(upstream, owner, null);

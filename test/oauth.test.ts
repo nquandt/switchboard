@@ -261,6 +261,35 @@ describe("OAuth connect", () => {
     expect(list.connections[0]!.connected).toBe(false);
   });
 
+  test("a caller that read the old tokens while a refresh ran does not refresh again", async () => {
+    const { auth, credentials, gateway } = await setup();
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    await credentials.put("user:u", "gh", JSON.stringify({ accessToken: "old", refreshToken: "refresh-1", expiresAt: start + 30_000, scope: null }));
+    // The second caller reads the old tokens at once, and gets them only after the first refresh is done.
+    let firstDone!: () => void;
+    const done = new Promise<void>((resolve) => (firstDone = resolve));
+    let reads = 0;
+    const gated = {
+      // The read is counted before its first await: the order of the calls, not of the decryptions.
+      get: async (owner: string, upstream: string) => {
+        const gate = ++reads === 2 ? done : null;
+        const value = await credentials.get(owner, upstream);
+        if (gate) await gate;
+        return value;
+      },
+      put: (owner: string, upstream: string, secret: string) => credentials.put(owner, upstream, secret),
+      delete: (owner: string, upstream: string) => credentials.delete(owner, upstream),
+    };
+    const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials: gated, env: { GH_CLIENT_SECRET: "shh" }, now: () => start });
+    const upstream = gateway.config.upstreams[0]!;
+    const first = oauth.accessToken("user:u", upstream);
+    const second = oauth.accessToken("user:u", upstream);
+    expect(await first).toBe("access-1");
+    firstDone();
+    expect(await second).toBe("access-1");
+    expect(auth.requests.filter((request) => request.grant_type === "refresh_token")).toHaveLength(1);
+  });
+
   test("an OAuth upstream takes no secret, and a per-user one has no connect", async () => {
     const { call } = await setup();
     expect((await call("PUT", "/api/me/connections/gh", person, { secret: "x" })).status).toBe(400);
