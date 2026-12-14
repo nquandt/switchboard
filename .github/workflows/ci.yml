@@ -64,3 +64,72 @@ jobs:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: rustc --version && cargo test --locked
+
+  # The images of the release workflow (release.yml, the job "image"), built with no push: a bad Dockerfile, base image
+  # digest or lockfile fails here, not at a release. Not a required check: the ruleset requires `test`. On a pull
+  # request, only the images whose files changed are built (all of them when ci.yml changed). On main and a manual run:
+  # all of them. That also fills the layer cache that the pull requests and the release read.
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit of a pull request and its first parent (the base): the files that the pull request changes.
+          fetch-depth: 2
+      - name: Which images
+        id: changed
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+          else
+            files=.github/workflows/ci.yml
+          fi
+          printf '%s\n' "$files"
+          changed() {
+            if printf '%s\n' "$files" | grep -Eq "$1"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"
+          }
+          all='^(\.github/workflows/ci\.yml|\.dockerignore)$'
+          changed "$all|^(Dockerfile|package\.json|bun\.lock)$|^(src|web|presets)/" switchboard
+          changed "$all|^images/azure-devops-mcp/|^src/adapter/" azure_devops_mcp
+          changed "$all|^images/mcp-tunnel/|^tunnel/(Cargo\.toml|Cargo\.lock|src/)" mcp_tunnel
+          cat "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # As in release.yml: linux/amd64, no provenance or SBOM. No push and no load: a build only.
+      - name: switchboard
+        if: steps.changed.outputs.switchboard == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=switchboard
+          cache-to: type=gha,mode=max,scope=switchboard
+      - name: azure-devops-mcp
+        if: steps.changed.outputs.azure_devops_mcp == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/azure-devops-mcp/Dockerfile
+          platforms: linux/amd64
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=azure-devops-mcp
+          cache-to: type=gha,mode=max,scope=azure-devops-mcp
+      - name: mcp-tunnel
+        if: steps.changed.outputs.mcp_tunnel == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/mcp-tunnel/Dockerfile
+          platforms: linux/amd64
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=mcp-tunnel
+          cache-to: type=gha,mode=max,scope=mcp-tunnel
