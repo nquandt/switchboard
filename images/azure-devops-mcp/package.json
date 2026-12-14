@@ -1,8 +1,11 @@
 {
   "name": "azure-devops-mcp-image",
   "private": true,
-  "description": "The original Azure DevOps MCP server for the sidecar image (Dockerfile). Change the version here and run npm install --package-lock-only.",
+  "description": "The original Azure DevOps MCP server for the sidecar image (Dockerfile). Change the version here and run npm install --package-lock-only. The override: @azure-devops/mcp 2.11.1 asks for @azure/msal-node ^5.5.0, and versions before 7.1.0 have the advisory GHSA-xcx6-jx8p-x3h5. Remove the override when @azure-devops/mcp asks for 7.1.0 or later.",
   "dependencies": {
     "@azure-devops/mcp": "2.11.1"
+  },
+  "overrides": {
+    "@azure/msal-node": "7.2.4"
   }
 }
