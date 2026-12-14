@@ -27,6 +27,8 @@
   source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
   only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
   0.14.1 above 0.14.0.
+- Images: each base image (`FROM`) has its tag and the digest of its multi-platform index (`node:24-alpine@sha256:…`),
+  so that a build uses the same base until a change in this repository. Dependabot (docker) proposes a new digest.
 - Upgrade notes: `docs/upgrade.md` (the procedure) and `docs/upgrades/unreleased.md` (what an operator must do or may
   do for the changes that have no version yet). Each version after 0.14.1 has a note `docs/upgrades/<version>.md`; a
   test checks that it is there and complete.
