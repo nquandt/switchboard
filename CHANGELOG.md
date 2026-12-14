@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
+  read the old tokens while the first refresh ran. Before, the second call could refresh again with the old refresh
+  token; an upstream that rotates refresh tokens then refused it, and the connection was removed.
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
