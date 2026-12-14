@@ -53,6 +53,9 @@
 - Upgrade notes: `docs/upgrade.md` (the procedure) and `docs/upgrades/unreleased.md` (what an operator must do or may
   do for the changes that have no version yet). Each version after 0.14.1 has a note `docs/upgrades/<version>.md`; a
   test checks that it is there and complete.
+- CI: a job `images` builds the images of the release (switchboard, azure-devops-mcp, mcp-tunnel) with no push, so
+  that a bad Dockerfile or base image digest fails at the pull request, not at a release. On a pull request it builds
+  only the images whose files changed. The layers are in the GitHub Actions cache. Not a required check.
 
 ## 0.14.1
 
