@@ -10,6 +10,10 @@
  *   add the rules, as a preset suggests them). `DELETE`: remove it, with the rules and profiles that name only it.
  * - `POST /api/admin/upstreams/<name>/test` with `{ "owner"? }`: the tools of the upstream for that owner (default:
  *   the admin), with the tier and where it comes from.
+ * - `DELETE /api/admin/upstreams/<name>/connections`: the kill switch of an upstream. It deletes the stored connection
+ *   (a token, an API key or OAuth tokens) of every owner for this upstream, and the connects that have started and not
+ *   come back. The answer is `{ "upstream", "deleted" }` (the number of connections). Switchboard does not call the
+ *   upstream to revoke the tokens. Also for a name that is no longer in the configuration (connections that stayed).
  * - `GET /api/admin/presets`, `POST /api/admin/presets/<name>` with `{ "values" }`: a preset filled in (not saved).
  * - `POST /api/admin/config/check` with `{ "config" }`: the check of a configuration that is not saved: `valid` and
  *   the `error`, the `warnings` (lint.ts, with the admin's tool lists), and the `preview` of what changes for each
@@ -27,7 +31,8 @@
  *   (409 with the upstreams while one uses it). Audited with the name, never the value.
  *
  * The admin writes of credentials and configuration are audited (`admin.secret.*`, `admin.key.*`,
- * `admin.credential.*`, `admin.config.save`): the admin, the target and the time. Never a value. A failure of the audit
+ * `admin.credential.*`, `admin.config.save`): the admin, the target and the time. Never a value. The kill switch is
+ * `admin.credential.delete_all`, with the upstream and the number of connections it deleted. A failure of the audit
  * does not fail the request.
  * - `GET /api/admin/keys`: the managed signing keys (name, kid, updatedAt, usedBy) and the `keyUrlPrefix` of new keys. `PUT .../<name>` `{ "pem" }`
  *   imports an RSA private key into Key Vault (sign only) and returns its key URL and thumbprint; `DELETE` as secrets.
@@ -65,6 +70,9 @@ export interface AdminOptions {
 
 /** An owner an admin may set credentials for: any principal but a person's (and switchboard's own `client:`). */
 const OWNER = /^(?!user:|client:)[a-z][a-z0-9-]{0,31}:[^\s\u0000-\u001f]{1,223}$/;
+
+/** The form of an upstream name (config.ts), also for one that is no longer in the configuration. */
+const UPSTREAM_NAME = /^[a-z][a-z0-9-]{0,23}$/;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const notFound = () => json({ error: "not found" }, 404);
@@ -353,6 +361,17 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
     if (section === "upstreams") {
       if (!name) return notFound();
       const config = options.gateway.config;
+      if (action === "connections") {
+        if (extra !== undefined || path.length !== 3) return notFound();
+        if (request.method !== "DELETE") return method("DELETE");
+        if (!UPSTREAM_NAME.test(name)) return json({ error: "not an upstream name" }, 400);
+        const owners = await options.credentials.deleteUpstream(name);
+        const pending = (await options.oauth?.dropPending(name)) ?? 0;
+        await Promise.all(owners.map((owner) => options.gateway.forget(owner, name)));
+        adminAudit(caller, "admin.credential.delete_all", "credentials", name, { upstream: name, count: String(owners.length) });
+        log(`admin: ${caller.owner} deleted ${owners.length} connection(s) and ${pending} started connect(s) of ${name}`);
+        return json({ upstream: name, deleted: owners.length });
+      }
       if (action === "test") {
         if (request.method !== "POST") return method("POST");
         const body = await readBody(request, TestBody, {});

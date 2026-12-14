@@ -11,6 +11,8 @@ export interface CredentialStore {
   get(owner: string, upstream: string): Promise<string | null>;
   put(owner: string, upstream: string, secret: string): Promise<void>;
   delete(owner: string, upstream: string): Promise<void>;
+  /** Replace the secret only when the row is still there; false when it is gone. */
+  update(owner: string, upstream: string, secret: string): Promise<boolean>;
 }
 
 export class MemoryCredentialStore implements CredentialStore {
@@ -30,6 +32,12 @@ export class MemoryCredentialStore implements CredentialStore {
 
   async delete(owner: string, upstream: string): Promise<void> {
     this.secrets.delete(this.key(owner, upstream));
+  }
+
+  async update(owner: string, upstream: string, secret: string): Promise<boolean> {
+    if (!this.secrets.has(this.key(owner, upstream))) return false;
+    this.secrets.set(this.key(owner, upstream), secret);
+    return true;
   }
 }
 

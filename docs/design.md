@@ -152,7 +152,8 @@ or wrong before it trades the code. Then switchboard trades the code for tokens 
 URI comes from `SWITCHBOARD_PUBLIC_URL`, never from the request's headers; a discovered client (`discover: true`)
 registers again only when its stored redirect URI is not that one. Each call gets the
 access token; one that ends within a minute is refreshed first (one refresh at a time per owner and upstream), and
-a refresh the upstream refuses removes the connection. The configuration names the URLs, the client ID and the scopes.
+a refresh the upstream refuses removes the connection. An admin can delete the connections of every owner for one
+upstream at once (the kill switch, below); a refresh that runs at that time does not store its new tokens. The configuration names the URLs, the client ID and the scopes.
 A confidential client can name its secret in `SecretStore` with `clientSecretName`, or keep using `clientSecretEnv` for
 an environment variable:
 
@@ -268,6 +269,13 @@ as the direct interface. Two areas:
 **Admin (app role `Switchboard.Admin`).**
 
 - Upstreams: add, edit and disable; test the connection; see the tool list and health of each.
+- The kill switch of an upstream (`DELETE /api/admin/upstreams/<name>/connections`, the button "Delete all
+  connections" on the upstream): it deletes the stored connection of every owner for that upstream (tokens, API keys,
+  OAuth tokens) and the connects that started and did not come back. Each owner must connect again. Use it when an
+  upstream or its OAuth app is compromised. Switchboard does not call the upstream to revoke the tokens: revoke them
+  at the upstream too (for example, revoke the OAuth app's tokens or rotate its client secret). A connect whose code
+  exchange runs at that moment can still store its tokens; do the kill switch again after you change the OAuth app.
+  It also works for an upstream that is no longer in the configuration (connections that stayed after its removal).
 - Rules and profiles, with a simulator: pick a person and attributes (or a sand session) and see the tools they get,
   or test one call with its arguments (`POST /api/admin/simulate/call`). The rule editor is a form (JSON is the second
   way) with templates and the help of each field from the schema (`GET /api/admin/schema`). Each change is checked
@@ -285,6 +293,7 @@ as the direct interface. Two areas:
   | `admin.key.put`, `admin.key.delete` | `keys` | the key name | `thumbprint` (put) |
   | `admin.credential.put`, `admin.credential.delete` | `credentials` | the agent or service owner | `target` (the owner), `upstream` |
   | `admin.credential.connect` (the start of a sign-in for the owner; only the admin's browser can finish it) | `credentials` | the agent or service owner | `target` (the owner), `upstream` |
+  | `admin.credential.delete_all` (the kill switch: every connection of the upstream is deleted) | `credentials` | the upstream | `upstream`, `count` (the number of connections deleted) |
   | `admin.config.save` | `config` | the new version id | `version`, `basedOn` (when given), `change` (`config`, `upstream.put`, `upstream.delete`), `target` (the upstream of an upstream change) |
 
   A failure of the audit does not fail the admin request; it is logged.
