@@ -270,9 +270,11 @@ describe("OAuth connect", () => {
     const done = new Promise<void>((resolve) => (firstDone = resolve));
     let reads = 0;
     const gated = {
+      // The read is counted before its first await: the order of the calls, not of the decryptions.
       get: async (owner: string, upstream: string) => {
+        const gate = ++reads === 2 ? done : null;
         const value = await credentials.get(owner, upstream);
-        if (++reads === 2) await done;
+        if (gate) await gate;
         return value;
       },
       put: (owner: string, upstream: string, secret: string) => credentials.put(owner, upstream, secret),
