@@ -55,16 +55,25 @@ export function denyingRules(reason: GrantReason, qualified: string): number[] {
   return reason.parts.filter((part) => matchesAny(part.denyTools, qualified)).map((part) => part.rule);
 }
 
-export function grantsFor(config: Config, attributes: Record<string, string>, profile: string | null = null): Grants {
-  return new Map([...explainGrants(config, attributes, profile)].map(([name, reason]) => [name, reason.tier]));
+export function grantsFor(config: Config, attributes: Record<string, string>, profile: string | null = null, at: number | null = Date.now()): Grants {
+  return new Map([...explainGrants(config, attributes, profile, at)].map(([name, reason]) => [name, reason.tier]));
 }
 
-/** The grants with their reasons ("why can I see this"), for the explorer and the admin simulator. */
-export function explainGrants(config: Config, attributes: Record<string, string>, profile: string | null = null): Map<string, GrantReason> {
+/** True when the rule has ended at `at` (milliseconds). A rule with no `expires` never ends. */
+export function ruleExpired(rule: { expires?: string | undefined }, at: number): boolean {
+  return rule.expires !== undefined && Date.parse(rule.expires) <= at;
+}
+
+/**
+ * The grants with their reasons ("why can I see this"), for the explorer and the admin simulator. `at`: the time
+ * (milliseconds) at which a rule with `expires` ends; null: no rule ends (to tell `grant_expired` from `no_rule`).
+ */
+export function explainGrants(config: Config, attributes: Record<string, string>, profile: string | null = null, at: number | null = Date.now()): Map<string, GrantReason> {
   const grants = new Map<string, GrantReason>();
   const narrow = profile === null ? null : config.profiles[profile];
   if (narrow === undefined) return grants;
   config.rules.forEach((rule, index) => {
+    if (at !== null && ruleExpired(rule, at)) return;
     const match = Object.entries(rule.match).every(([key, pattern]) => attributes[key] !== undefined && matches(pattern, attributes[key]));
     if (!match) return;
     for (const name of rule.upstreams) {
@@ -96,6 +105,7 @@ export function explainGrants(config: Config, attributes: Record<string, string>
 /** Why the policy refuses a call (the `reason` of a `denied` tool error and of its audit record). */
 export type DenyReason =
   | "no_rule"
+  | "grant_expired"
   | "profile_narrowed"
   | "tool_not_listed"
   | "tool_denied"
@@ -117,12 +127,16 @@ export interface Denial {
 export const DENIED_HINT = "This is a policy refusal, not a failure: do not do the same work with another tool. Ask the person if you need this access.";
 
 /**
- * Why a caller with no grant on the upstream gets no tool of it: the profile, or no rule. `grants` are the grants of
- * the caller with no profile.
+ * Why a caller with no grant on the upstream gets no tool of it: the profile, a rule that has ended, or no rule.
+ * `grantedWithoutProfile`: the caller has a grant with no profile. `grantedBeforeExpiry`: the caller would have a grant
+ * with no profile if no rule ended.
  */
-export function upstreamDenial(upstream: string, qualified: string, profile: string | null, grantedWithoutProfile: boolean): Denial {
+export function upstreamDenial(upstream: string, qualified: string, profile: string | null, grantedWithoutProfile: boolean, grantedBeforeExpiry = false): Denial {
   if (profile !== null && grantedWithoutProfile) {
     return { reason: "profile_narrowed", message: `Denied: the profile ${profile} does not include the upstream ${upstream}, thus not ${qualified}.` };
+  }
+  if (grantedBeforeExpiry) {
+    return { reason: "grant_expired", message: `Denied: your access to the upstream ${upstream} has ended, thus not ${qualified}.` };
   }
   return { reason: "no_rule", message: `Denied: no rule opens the upstream ${upstream} for you, thus not ${qualified}.` };
 }

@@ -7,7 +7,7 @@
  */
 import { tierRank, type ArgumentFilterConfig, type Config, type RuleConfig, type Tier } from "./config.ts";
 import { matches, matchesAny } from "./pattern.ts";
-import { explainGrants, toolGrant, toolLimits } from "./policy.ts";
+import { explainGrants, ruleExpired, toolGrant, toolLimits } from "./policy.ts";
 
 /** A tool of an upstream as the checks need it: the qualified name, the tier and the input schema. */
 export interface KnownTool {
@@ -28,6 +28,7 @@ export interface Warning {
     | "optional_argument_allow"
     | "rule_covered"
     | "rule_adds_nothing"
+    | "rule_expired"
     | "deny_tools_all"
     | "profile_empty"
     | "azure_devops_twice";
@@ -69,12 +70,15 @@ function filterTools(filter: ArgumentFilterConfig, tools: KnownTool[]): KnownToo
  * The warnings for a configuration. `tools`: the known tools of each upstream, by upstream name; an upstream that is
  * not there is not checked for tool names.
  */
-export function configWarnings(config: Config, tools: Map<string, KnownTool[]> = new Map()): Warning[] {
+export function configWarnings(config: Config, tools: Map<string, KnownTool[]> = new Map(), now: number = Date.now()): Warning[] {
   const warnings: Warning[] = [];
   const toolsOf = (rule: RuleConfig) => rule.upstreams.flatMap((name) => tools.get(name) ?? []);
   const known = (rule: RuleConfig) => rule.upstreams.every((name) => tools.has(name));
 
   config.rules.forEach((rule, index) => {
+    if (ruleExpired(rule, now)) {
+      warnings.push({ rule: index, code: "rule_expired", message: `${ruleName(index)} ended at ${rule.expires}: it grants nothing. Remove it or change expires.` });
+    }
     const at = ruleName(index);
     const ruleTools = toolsOf(rule);
     const inRule = (pattern: string) => rule.upstreams.some((name) => patternsOverlap(pattern, `${name}__*`));
@@ -136,6 +140,8 @@ export function configWarnings(config: Config, tools: Map<string, KnownTool[]> =
     config.rules.forEach((other, otherIndex) => {
       if (otherIndex === index) return;
       if (other.denyTools.length > 0 || other.arguments.length > 0) return;
+      // A rule that ends, or ends before this one, does not cover it.
+      if (other.expires !== undefined && (rule.expires === undefined || Date.parse(other.expires) < Date.parse(rule.expires))) return;
       if (!callersCovered(other, rule)) return;
       if (!rule.upstreams.every((name) => other.upstreams.includes(name))) return;
       if (tierRank(other.maxTier) < tierRank(rule.maxTier)) return;

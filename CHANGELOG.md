@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Grants with an expiry: a rule takes an optional `expires` (an ISO 8601 date and time with a time zone). From that
+  time the rule grants nothing; the other rules still apply. A call that only that rule opened is denied with the
+  reason `grant_expired`. The checks warn about an ended rule (`rule_expired`), and a rule that ends first does not
+  cover another rule (`rule_adds_nothing`, `rule_covered`).
+
 - Audit: an admin's start of a sign-in (OAuth connect) for an agent or service owner is a record
   `admin.credential.connect` (the admin, the target owner and the upstream). Before, only the log had it; the put and
   delete of a secret were already audited.
