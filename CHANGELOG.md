@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Bun 1.4.5 (`mise.toml` and the image `oven/bun:1.4.5-slim`).
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
