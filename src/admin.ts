@@ -513,6 +513,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
           const base = options.baseOf(request);
           const started = await options.oauth.start(owner, found.upstream, `${base}/connect/callback`, safeReturn(body.returnTo));
           log(`admin: ${caller.owner} started a connect of ${owner} to ${extra}`);
+          adminAudit(caller, "admin.credential.connect", "credentials", owner, { target: owner, upstream: extra });
           return startedConnect(started, base);
         } catch (error) {
           return json({ error: error instanceof Error ? error.message : "the connect could not start" }, 502);

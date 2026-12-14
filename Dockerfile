@@ -20,7 +20,7 @@ RUN base=https://github.com/benbjohnson/litestream/releases/download/v${LITESTRE
   && rm program.tar.gz vfs.tar.gz
 
 # The web app (web/), served by the service under /app/. One lockfile for the repository: the package.json files first.
-FROM oven/bun:1.3.14-slim AS web
+FROM oven/bun:1.4.5-slim AS web
 WORKDIR /repo
 COPY package.json bun.lock ./
 COPY web/package.json ./web/package.json
@@ -29,7 +29,7 @@ COPY web ./web
 RUN bun run --cwd web build
 
 # The Bun version of mise.toml.
-FROM oven/bun:1.3.14-slim
+FROM oven/bun:1.4.5-slim
 # Litestream and the Azure SDK need the certificates of the public authorities.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=litestream /opt/litestream /opt/litestream

@@ -11,3 +11,16 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # The sidecar's pinned @azure-devops/mcp (images/azure-devops-mcp/package.json and its lockfile).
+  - package-ecosystem: npm
+    directory: /images/azure-devops-mcp
+    schedule:
+      interval: monthly
+  - package-ecosystem: cargo
+    directory: /tunnel
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker
+    directories: ["/", "/images/*"]
+    schedule:
+      interval: monthly

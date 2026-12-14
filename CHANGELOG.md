@@ -7,13 +7,26 @@
   reason `grant_expired`. The checks warn about an ended rule (`rule_expired`), and a rule that ends first does not
   cover another rule (`rule_adds_nothing`, `rule_covered`).
 
-## 0.14.0
+- Audit: an admin's start of a sign-in (OAuth connect) for an agent or service owner is a record
+  `admin.credential.connect` (the admin, the target owner and the upstream). Before, only the log had it; the put and
+  delete of a secret were already audited.
+- CI: a job `tunnel` runs `cargo test --locked` for mcp-tunnel on every pull request (before, only a release built
+  it). Dependabot also watches the sidecar's `@azure-devops/mcp`, the tunnel crates and the Docker base images.
+- Release workflow: the job `release` has `packages: read` (it only checks that the image is in GHCR), not `write`.
+  Comments and mcp-hosts.md no longer name the module publish (removed in 0.14.1).
+- Bun 1.4.5 (`mise.toml` and the image `oven/bun:1.4.5-slim`).
+- Updates: jose 6.3.1, vite 8.4.2, @vitejs/plugin-react 6.3.1, the tunnel crates (`cargo update`, semver-compatible),
+  jdx/mise-action v5.6.1.
+- OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
+  read the old tokens while the first refresh ran. Before, the second call could refresh again with the old refresh
+  token; an upstream that rotates refresh tokens then refused it, and the connection was removed.
 
-**Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
-in Azure Container Registry. Their packages are public, so the app pulls them with no credential. The release needs no
-`SWITCHBOARD_REGISTRY` secret: remove it from the environment `poc`. The profile's `registry` field is ignored (remove it
-from the profile at your next change). The Bicep module has no registry, and the app has no AcrPull role (`infra/acr-pull.bicep` is removed). The registry
-cleanup is removed: GHCR storage has no 10 GB limit. The owner deletes the Azure Container Registry after the release.
+- Docs checked against the code: the module is not published (README, deploy.md, the `azure-devops-local` preset); the
+  job `image` of the release does not sign in to Azure; deploy.md lists every module parameter and output, and `cpu`
+  and `memory` are not profile fields; README lists the MCP host variables, `SWITCHBOARD_IMAGE_TAG` and the missing
+  source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
+  only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
+  0.14.1 above 0.14.0.
 
 ## 0.14.1
 
@@ -27,6 +40,14 @@ cleanup is removed: GHCR storage has no 10 GB limit. The owner deletes the Azure
   fields include `publicUrl`; the federated credential of the public repository is documented; README names Sand's gateway (not
   its service relay), the current version and the missing folders; design.md no longer links Sand pull requests of
   its former repository.
+
+## 0.14.0
+
+**Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
+in Azure Container Registry. Their packages are public, so the app pulls them with no credential. The release needs no
+`SWITCHBOARD_REGISTRY` secret: remove it from the environment `poc`. The profile's `registry` field is ignored (remove it
+from the profile at your next change). The Bicep module has no registry, and the app has no AcrPull role (`infra/acr-pull.bicep` is removed). The registry
+cleanup is removed: GHCR storage has no 10 GB limit. The owner deletes the Azure Container Registry after the release.
 
 ## 0.13.0
 

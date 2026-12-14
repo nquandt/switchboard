@@ -12,9 +12,9 @@ Switchboard must serve "every" MCP server an organization adds, for two kinds of
 - **Agent identities.** A team agent or a service account (one name for both: *agent identity*) runs with no person
   at the keyboard. It must not use the account of whoever started it, and it gets fewer rights than a person.
 
-Today an upstream has **one** credential, the same for every caller. The upstream GitHub with `oauth` works for
+Before milestone 3, an upstream had **one** credential, the same for every caller. The upstream GitHub with `oauth` works for
 people, but an agent sandbox (`agent:release-bot`) would need someone to connect a GitHub account for the agent, and
-the agent would then have the same tools as a person. This design makes two changes:
+the agent would then have the same tools as a person. This design made two changes:
 
 1. **Credentials by owner:** an upstream picks its credential by the owner of the call.
 2. **Two new credential kinds:** `entra` (a token of Entra for the owner) and `github-app` (an installation token
@@ -178,7 +178,7 @@ the policy already matches the `owner` attribute.
 | `oauth` | people, mostly | the credential store, by owner (refreshed) | the owner, by a sign-in in the browser |
 | `entra` (new) | people and agent identities | none stored for agents; a refresh token for people | the person once (connect); the admin config for agents |
 | `github-app` (new) | agent identities | the private key of the app in Key Vault (not exportable) | the admin config |
-| `managed-identity` (new) | agent identities | none: a user-assigned managed identity of the container app | the admin config and the deploy (`upstreamIdentityIds`) |
+| `managed-identity` (new) | agent identities | none: a user-assigned managed identity of the container app | the admin config and the deploy (profile field `upstreamIdentities`, Bicep `upstreamIdentityIds`) |
 
 "Service tokens" are `static` (one token for every matching owner) or `per-user` set by an admin for one agent
 identity. With `owners`, one upstream can have a shared service token for agents and personal accounts for people.
@@ -312,7 +312,7 @@ data, and an upstream that adds a tool gets the annotation rule (`toolTier`) unt
 
 | Preset | URL | People | Agent identities | Notes |
 | --- | --- | --- | --- | --- |
-| `github` | `https://api.githubcopilot.com/mcp/` | `oauth` (a GitHub OAuth app or a GitHub App's user sign-in) | `github-app` | The server can also be narrowed with toolset headers or paths (`/mcp/x/repos`); the preset sets the read-only header for agent owners where it helps. |
+| `github` | `https://api.githubcopilot.com/mcp/` | `oauth` (a GitHub OAuth app or a GitHub App's user sign-in) | `github-app` | The server can also be narrowed with toolset paths (`/mcp/x/repos`) in the URL. Switchboard sends no toolset or read-only header: the tiers, `denyTools` and the argument filters limit agent owners. |
 | `azure-devops` | `https://mcp.dev.azure.com/<organization>` | `entra` (connect once; OBO on the direct interface) | `managed-identity` (optional; Azure DevOps cannot add an agent identity) | The remote server is GA (August 2026). The resource is the Azure DevOps MCP application (`2a72489c-…`). Give switchboard's app granular delegated scopes (for example `repos.write`, `wit.write`, `pipelines.read`), never the legacy `Ado.Mcp.Tools`, which overrides them. The scopes do not limit the managed identity: the server accepts its app-only token (checked 2026-12-03, not documented by Microsoft), and only the rules and its Azure DevOps groups limit it. |
 | `azure-devops-local` | `http://127.0.0.1:8090/mcp/<organization>` (the sidecar) | `entra` for Azure DevOps (`499b84ac-…`), delegated `user_impersonation` only | `managed-identity` for Azure DevOps (optional) | The Azure DevOps MCP server (the original package behind the [MCP adapter](adapter.md), one process for each token) as a sidecar of switchboard's container app. For a tenant that cannot enable the remote server's enterprise app. `user_impersonation` has no tool scopes: a person has all of their own Azure DevOps rights, and only the rules limit the tools. Have one Azure DevOps upstream, this one or `azure-devops`, named `ado`: the admin area warns about two (`azure_devops_twice`). |
 | `atlassian` | `https://mcp.atlassian.com/v2/mcp` | `oauth` (OAuth 2.1; switchboard registers as a client) | `per-user` set by an admin: an API token of an Atlassian service account | Jira and Confluence. |
@@ -340,7 +340,8 @@ edited, an empty input keeps the current secret or key.
 
 **Custom servers.** Any server that speaks MCP over Streamable HTTP works with no preset. A server that speaks only
 the old HTTP+SSE transport needs the SDK's SSE client as a fallback (a small change in `upstream.ts`). A stdio server
-is not behind switchboard: it runs in the sandbox (sand's `command` entries), or a team deploys it behind HTTP.
+runs in the sandbox (sand's `command` entries), or behind the [MCP adapter](adapter.md): as a sidecar of switchboard
+(`azure-devops-local`) or in an MCP host ([mcp-hosts.md](mcp-hosts.md)).
 
 **OAuth with discovery.** Many hosted servers (Atlassian, and the MCP authorization spec in general) publish their
 authorization server (RFC 9728, RFC 8414) and accept dynamic client registration (RFC 7591). An `oauth` entry can
@@ -353,7 +354,7 @@ client ID in the database. The explicit fields stay for servers without discover
 | --- | --- | --- |
 | Upstreams, credentials entries, rules, presets | an admin (`Switchboard.Admin`) | admin area and `/api/admin/*` (milestone 3); the seed file before that |
 | A person's own `oauth` / `entra` / `per-user` connection | the person | explorer, `/api/me` |
-| An agent identity's `per-user` token or `oauth` connection (a service account) | an admin, or the sponsor of the agent identity | admin area ("connect as agent:<name>") |
+| An agent identity's `per-user` token or `oauth` connection (a service account) | an admin (`Switchboard.Admin`; a sponsor cannot, see section 7) | admin area ("connect as agent:<name>"), `/api/admin/owners/<owner>/connections` |
 | The agent identity's token for an `entra` upstream | the caller that holds the identity (sand's relay) | `x-switchboard-upstream-token` |
 | GitHub App key | an admin (`Switchboard.Admin`) | `KeyStore`, through `/api/admin/keys` (the `.pem` is imported into switchboard's Key Vault); `keyUrl` |
 | Admin-managed secret | an admin (`Switchboard.Admin`) | `SecretStore`, through `/api/admin/secrets`; values are never returned |
