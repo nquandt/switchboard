@@ -115,8 +115,8 @@ The sidecar (`azureDevOpsSidecar`) stays as the simple option.
 - A suspended sandbox does not close its connection. So the gateway has an idle timeout of 15 s (keep-alive 5 s), and
   a forward that fails on a closed connection gives 503 offline: switchboard resumes the sandbox and calls again.
 - A disk image upload needs the role "Container Apps SandboxGroup Data Owner" on the sandbox group (else HTTP 403).
-- The federated token of a release can expire during a long build (AADSTS700024): the release logs in again before
-  the module publish.
+- The federated token of a release can expire during a long build (AADSTS700024). The job `release` signs in only
+  after the job `image` built the images, and again before the platform dashboard.
 - A new host could say hello before its adapter listened (`host stream failed`). Since 0.10.1 `mcp-tunnel host` says
   hello only after `GET /healthz` of the adapter answers 2xx (`MCP_HOST_READY_PATH`, `MCP_HOST_READY_TIMEOUT`), and
   switchboard sends a request once more after 1 s when a host that connected in the last 30 s answers 502
