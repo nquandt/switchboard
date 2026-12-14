@@ -25,6 +25,7 @@ none of them. See [docs/design.md](docs/design.md).
 | Explorer web app at `/app/`: your tools and why, try a tool, connect accounts, your history, harness setup | Done |
 | Audit in SQLite and as JSON lines | Done |
 | Image and Azure deploy (scale to zero, Litestream, writer handoff, Key Vault) | Done, see [docs/deploy.md](docs/deploy.md) |
+| Upgrade notes: what an operator must do for each version | Done, see [docs/upgrade.md](docs/upgrade.md) and [docs/upgrades/](docs/upgrades/) |
 | Bicep module and releases (the images `ghcr.io/nquandt/<image>:v<version>`, built by GitHub Actions; the deploy reads the module from the tag) | Done |
 | Credentials by owner (`credentials` with owner patterns); `entra` (on-behalf-of, connect, or the agent identity's own token), `github-app` and `managed-identity` | Done, see [docs/mcp-credentials.md](docs/mcp-credentials.md) |
 | Agent identities: their own app token on the direct interface (`Switchboard.Agent`), read-mostly rules (`denyTools`) | Done |
@@ -149,6 +150,9 @@ name the break and the consumers it affects (platform ADR 0008).
 | Consumer | Lowest consumer version | How |
 | --- | --- | --- |
 | Sand | 0.17.0 | An external gateway (the `gateway` object of Sand's profile) with switchboard's URL |
+
+To upgrade a deployment, follow [docs/upgrade.md](docs/upgrade.md): it reads the upgrade note of each version
+(`docs/upgrades/<version>.md`).
 
 Switchboard 0.10.0 moved to its own resource group with a new URL
 (`https://switchboard.<environment domain>.<region>.azurecontainerapps.io`). Sand's profile needs the new gateway URL.
