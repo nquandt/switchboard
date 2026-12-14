@@ -283,6 +283,7 @@ as the direct interface. Two areas:
   | `admin.secret.put`, `admin.secret.delete` | `secrets` | the secret name | |
   | `admin.key.put`, `admin.key.delete` | `keys` | the key name | `thumbprint` (put) |
   | `admin.credential.put`, `admin.credential.delete` | `credentials` | the agent or service owner | `target` (the owner), `upstream` |
+  | `admin.credential.connect` (the start of a sign-in for the owner; only the admin's browser can finish it) | `credentials` | the agent or service owner | `target` (the owner), `upstream` |
   | `admin.config.save` | `config` | the new version id | `version`, `basedOn` (when given), `change` (`config`, `upstream.put`, `upstream.delete`), `target` (the upstream of an upstream change) |
 
   A failure of the audit does not fail the admin request; it is logged.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Audit: an admin's start of a sign-in (OAuth connect) for an agent or service owner is a record
+  `admin.credential.connect` (the admin, the target owner and the upstream). Before, only the log had it; the put and
+  delete of a secret were already audited.
 - CI: a job `tunnel` runs `cargo test --locked` for mcp-tunnel on every pull request (before, only a release built
   it). Dependabot also watches the sidecar's `@azure-devops/mcp`, the tunnel crates and the Docker base images.
 - Release workflow: the job `release` has `packages: read` (it only checks that the image is in GHCR), not `write`.
@@ -12,8 +15,6 @@
 - OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
   read the old tokens while the first refresh ran. Before, the second call could refresh again with the old refresh
   token; an upstream that rotates refresh tokens then refused it, and the connection was removed.
-
-## 0.14.0
 
 - Docs checked against the code: the module is not published (README, deploy.md, the `azure-devops-local` preset); the
   job `image` of the release does not sign in to Azure; deploy.md lists every module parameter and output, and `cpu`

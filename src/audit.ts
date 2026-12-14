@@ -11,7 +11,8 @@ export interface AuditRecord {
   /**
    * `tool.call`, or an admin write (no value is ever recorded; `owner` is the admin, `upstream` the kind, `tool` the
    * target): `admin.secret.*` and `admin.key.*` (the name), `admin.credential.*` (the agent or service owner, with
-   * `attributes.target` and `attributes.upstream`), `admin.config.save` (the new version id, with
+   * `attributes.target` and `attributes.upstream`; `connect` is the start of a sign-in, which only the admin's browser
+   * can finish), `admin.config.save` (the new version id, with
    * `attributes.version`, `basedOn` when given, `change` and the `target` upstream of an upstream change).
    */
   event:
@@ -22,6 +23,7 @@ export interface AuditRecord {
     | "admin.key.delete"
     | "admin.credential.put"
     | "admin.credential.delete"
+    | "admin.credential.connect"
     | "admin.config.save";
   /** Whose connections the call used (auth.ts `Caller.owner`). */
   owner: string;
