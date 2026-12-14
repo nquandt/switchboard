@@ -1,15 +1,14 @@
 name: release
 
-# Switchboard deploys alone: its own resource group, its own deploy app. See docs/deploy.md, "Releases". The images and
-# the module are in GitHub Container Registry (ghcr.io/nquandt, public), not in Azure Container Registry.
+# Switchboard deploys alone: its own resource group, its own deploy app. See docs/deploy.md, "Releases". The images are
+# in GitHub Container Registry (ghcr.io/nquandt, public), not in Azure Container Registry.
 #
 # - A tag v<version> (the version in package.json): the job "image" builds the images in GitHub Actions and pushes them
-#   to GHCR with the token of the workflow. Then the job "release": the tests, the module and the deploy:
+#   to GHCR with the token of the workflow. Then the job "release": the tests, the module check and the deploy:
 #     ghcr.io/nquandt/switchboard:v<version>          the image
-#     br:ghcr.io/nquandt/bicep/switchboard:v<version> the module infra/switchboard.bicep
 #     ghcr.io/nquandt/azure-devops-mcp:v<version>     the Azure DevOps MCP sidecar, images/azure-devops-mcp/Dockerfile
 #     ghcr.io/nquandt/mcp-tunnel:v<version>           the tunnel gateway of MCP hosts, images/mcp-tunnel/Dockerfile
-#   A tag is never written twice: an image or module that is in GHCR is not built or published again.
+#   A tag is never written twice: an image that is in GHCR is not built again.
 # - A manual run deploys a release that exists again, with no build (the job "image" does not run). The environment
 #   "poc" accepts only tag refs, so run it on the tag:
 #     gh workflow run release.yml --ref v0.13.0 -f tag=v0.13.0
@@ -307,20 +306,10 @@ jobs:
           fi
           echo "switchboard:$TAG is in GHCR"
 
-      # Compiles the module before anything is published.
+      # Compiles the module before the deploy. The deploy reads infra/switchboard.bicep of the tag: nothing publishes it.
       - name: Module builds
         if: env.BUILD == 'true'
         run: az bicep build --file infra/switchboard.bicep --stdout > /dev/null
-
-      # A module that is in GHCR is not published again (a run again after a failed deploy).
-      - name: Module
-        if: env.BUILD == 'true'
-        run: |
-          if docker buildx imagetools inspect "ghcr.io/nquandt/bicep/switchboard:$TAG" >/dev/null 2>&1; then
-            echo "bicep/switchboard:$TAG is in GHCR: not published again"
-          else
-            az bicep publish --file infra/switchboard.bicep --target "br:ghcr.io/nquandt/bicep/switchboard:$TAG"
-          fi
 
       # The deploy masks the app's address before it prints it, and gives it as the output url.
       - name: Deploy
@@ -366,7 +355,6 @@ jobs:
             echo "### switchboard $TAG"
             if [ "$BUILD" = "true" ]; then
               echo "- image: \`ghcr.io/nquandt/switchboard:$TAG\`"
-              echo "- module: \`br:ghcr.io/nquandt/bicep/switchboard:$TAG\`"
               echo "- sidecar: \`ghcr.io/nquandt/azure-devops-mcp:$TAG\`"
               echo "- tunnel gateway: \`ghcr.io/nquandt/mcp-tunnel:$TAG\`"
             fi

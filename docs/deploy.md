@@ -403,8 +403,8 @@ workflow"):
 - the image `ghcr.io/nquandt/switchboard:v<version>` (job `image`, GitHub Actions);
 - the sidecar images `azure-devops-mcp:v<version>` and `mcp-tunnel:v<version>` (the tunnel gateway, a Rust build;
   job `image`);
-- the module `br:ghcr.io/nquandt/bicep/switchboard:v<version>` (`az bicep publish`, job `release`, after the
-  type check and the tests).
+- the module is not published: the job `release` compiles `infra/switchboard.bicep` (`az bicep build`) and the deploy reads
+  it from the tag. Bicep's `az bicep publish` to `ghcr.io` answers `405 Method Not Allowed` (release 0.14.0).
 
 The Rust build of `mcp-tunnel` is slow, so the release also tags that image `mcp-tunnel:src-<hash>`. The hash comes
 from the files `tunnel/Cargo.toml`, `tunnel/Cargo.lock`, `tunnel/src` and `images/mcp-tunnel/Dockerfile` in the Git
@@ -426,8 +426,8 @@ The setup is in "The release workflow": the environment `poc`, its secrets and t
 Up to Sand 0.18.x, Sand's deploy could make switchboard with the published module (`gateway: "bundled"`, the profile
 field `switchboard`). Sand 0.19.0 removed that mode (platform ADR 0008): Sand deploys no Switchboard, and a Sand
 profile with `"bundled"` or `switchboard` stops Sand's deploy. Deploy switchboard with this script, then give Sand
-the `gateway` object (see "After the deploy: Sand"). The module is still published with each release, but nothing
-else deploys it.
+the `gateway` object (see "After the deploy: Sand"). Nothing deploys a published module: the deploy reads
+`infra/switchboard.bicep` from the tag.
 
 ## Upgrade: the public address and the connect cookie (after 0.12.0)
 

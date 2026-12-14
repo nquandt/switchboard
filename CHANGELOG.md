@@ -2,12 +2,16 @@
 
 ## 0.14.0
 
-**Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) and the Bicep module
-(`br:ghcr.io/nquandt/bicep/switchboard`) are in GitHub Container Registry, not in Azure Container Registry. Their packages
-are public, so the app pulls them with no credential. The release needs no `SWITCHBOARD_REGISTRY` secret: remove it from
-the environment `poc`. The profile's `registry` field is ignored (remove it from the profile at your next change). The
-module no longer has the registry, and the app has no AcrPull role (`infra/acr-pull.bicep` is removed). The registry
+**Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
+in Azure Container Registry. Their packages are public, so the app pulls them with no credential. The release needs no
+`SWITCHBOARD_REGISTRY` secret: remove it from the environment `poc`. The profile's `registry` field is ignored (remove it
+from the profile at your next change). The Bicep module has no registry, and the app has no AcrPull role (`infra/acr-pull.bicep` is removed). The registry
 cleanup is removed: GHCR storage has no 10 GB limit. The owner deletes the Azure Container Registry after the release.
+
+## 0.14.1
+
+- The Bicep module is no longer published (release 0.14.0 failed at `az bicep publish` to `ghcr.io`: 405 Method Not
+  Allowed). Nothing deployed it; the deploy reads `infra/switchboard.bicep` from the tag.
 
 - Docs: no work item IDs and no names of the owner's own Azure resources (resource group, Azure DevOps identity, deploy app,
   federated credential, region) in the docs and presets; placeholders such as `<resource-group>` and `<ado identity>`
