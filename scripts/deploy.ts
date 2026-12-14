@@ -18,7 +18,7 @@
  *    It checks the identifier api://<client ID>, the delegated scope Switchboard.Use and the app role Switchboard.Relay.
  *    Then the images (step 5) are checked, before the first change in Azure.
  * 2. Base resources: the resource group, a Log Analytics workspace and a Container Apps environment.
- * 3. The module, first step: a user-assigned identity (AcrPull on the registry), a storage account (no shared keys, no
+ * 3. The module, first step: a user-assigned identity, a storage account (no shared keys, no
  *    public blobs) with the container "sqlite", switchboard's own Key Vault (Azure RBAC, soft delete, purge
  *    protection) and the roles of the identity on the store and on the vault. storageName and vaultName can name an
  *    EXISTING storage account and vault of the resource group (for example after an Azure resource move): the data
@@ -26,10 +26,10 @@
  * 4. Secrets: the deployer gets "Key Vault Secrets Officer" on the vault. The seal key of stored credentials is
  *    generated into it once, through a temporary file, and never again. Each static upstream secret (staticSecrets)
  *    must already be in the vault as static-<env>; the operator sets it.
- * 5. The images must be in the registry: the deploy does not build them, and no ACR Task builds an image (Task time is
- *    billed). GitHub Actions builds and pushes them (.github/workflows/release.yml, job "image", on a tag v<version>).
+ * 5. The images must be in GitHub Container Registry (ghcr.io/nquandt/<image>): the deploy does not build them.
+ *    GitHub Actions builds and pushes them (.github/workflows/release.yml, job "image", on a tag v<version>).
  *    With `--build local`, the script builds a missing image with the local `docker buildx` (linux/amd64) and pushes it
- *    after `az acr login`: a computer or a new tenant with no CI. The tag is imageTag, else the short commit.
+ *    after `docker login ghcr.io`: a computer or a new tenant with no CI. The tag is imageTag, else the short commit.
  * 6. The module, second step: the container app (the variables, the Key Vault references, the disk, the probes, the
  *    scale).
  * 7. A check of GET /healthz, and the commands for Sand (printed only).
@@ -46,9 +46,9 @@
  * the files), with the `aca` program (about 8 minutes), and prints the `host` object for the upstream configuration.
  *
  * One resource group (platform ADR 0008, "each product deploys alone"): everything that switchboard runs on is in the
- * resource group of the profile: the environment, the container registry, the identities
- * (switchboard's own and those of managed-identity credentials), the vault and the storage. The deploy refuses a
- * registry or an upstream identity in another resource group.
+ * resource group of the profile: the environment, the identities (switchboard's own and those of managed-identity
+ * credentials), the vault and the storage. The deploy refuses an upstream identity in another resource group. The
+ * images are in GitHub Container Registry: public, so the app pulls them with no credential.
  *
  * The deployer can be a person (az login) or a service principal (azure/login in .github/workflows/release.yml).
  *
@@ -67,7 +67,6 @@ const OPTIONS = {
   subscription: { type: "string" },
   "resource-group": { type: "string" },
   location: { type: "string", default: "eastus2" },
-  registry: { type: "string" },
   prefix: { type: "string", default: "switchboard" },
   "app-name": { type: "string", default: "switchboard" },
   "entra-api-client-id": { type: "string" },
@@ -92,12 +91,18 @@ const OPTIONS = {
 
 /** The profile fields and their flags. */
 const FIELDS = {
-  subscription: "subscription", resourceGroup: "resource-group", location: "location", registry: "registry",
+  subscription: "subscription", resourceGroup: "resource-group", location: "location",
   prefix: "prefix", appName: "app-name", entraApiClientId: "entra-api-client-id", sandAppId: "sand-app-id", webClientId: "web-client-id", publicUrl: "public-url",
   seedConfig: "seed-config", staticSecrets: "static-secrets", identities: "identities", upstreamIdentities: "upstream-identities", vaultName: "vault-name", storageName: "storage-name", syncInterval: "sync-interval", minReplicas: "min-replicas",
   auditDays: "audit-days", imageTag: "image-tag", azureDevOpsSidecar: "azure-devops-sidecar",
   mcpHosts: "mcp-hosts",
 } as const;
+
+/** The images of this product: `<IMAGE_REGISTRY>/<repository>:<tag>` in GitHub Container Registry. */
+export const IMAGE_REGISTRY = "ghcr.io/nquandt";
+
+/** The name of an image of this product. The same as the image names in .github/workflows/release.yml. */
+export const imageName = (repository: string, tag: string) => `${IMAGE_REGISTRY}/${repository}:${tag}`;
 
 /** The Dockerfile of the Azure DevOps MCP sidecar image (build context: the repository root). */
 export const ADO_MCP_DOCKERFILE = "images/azure-devops-mcp/Dockerfile";
@@ -133,7 +138,6 @@ export interface Deployment {
   subscription: string;
   resourceGroup: string;
   location: string;
-  registry: string;
   prefix: string;
   appName: string;
   entraApiClientId: string;
@@ -190,6 +194,8 @@ export function parseDeployment(
     const profile = JSON.parse(profileText) as Record<string, unknown>;
     if (typeof profile !== "object" || profile === null || Array.isArray(profile)) throw new Error("the profile must be a JSON object");
     for (const [key, value] of Object.entries(profile)) {
+      // The field "registry" named the Azure Container Registry before GHCR: the images are in GHCR now, so it is ignored.
+      if (key === "registry") continue;
       const flag = (FIELDS as Record<string, string>)[key];
       if (!flag) throw new Error(`the profile has an unknown field "${key}"`);
       if (explicit.has(flag)) continue;
@@ -303,13 +309,12 @@ export function parseDeployment(
   }
   const azureDevOpsSidecar = sidecar === true || sidecar === "true";
   const build = optional("build");
-  if (build !== null && build !== "local") throw new Error('--build takes only "local" (the local docker buildx); without it the images must be in the registry');
+  if (build !== null && build !== "local") throw new Error('--build takes only "local" (the local docker buildx); without it the images must be in GHCR');
   const mcpHosts = parseMcpHosts(optional("mcp-hosts"), prefix);
   return {
     subscription: need("subscription"),
     resourceGroup: need("resource-group"),
     location: need("location"),
-    registry: need("registry"),
     prefix,
     appName,
     entraApiClientId: entraApiClientId.toLowerCase(),
@@ -333,7 +338,7 @@ export function parseDeployment(
   };
 }
 
-/** One container image of the deploy: `<registry>.azurecr.io/<repository>:<tag>`, and how a local build makes it. */
+/** One container image of the deploy: `<IMAGE_REGISTRY>/<repository>:<tag>`, and how a local build makes it. */
 export interface DeployImage {
   repository: string;
   tag: string;
@@ -353,23 +358,41 @@ export function deployImages(d: Pick<Deployment, "azureDevOpsSidecar" | "mcpHost
 
 /**
  * The command of a local build and push (`--build local`): `docker buildx` for linux/amd64, one image manifest (no
- * provenance or SBOM attestation, thus no image index: scripts/registry-cleanup.ts deletes untagged manifests).
+ * provenance or SBOM attestation, so the image is one manifest with one tag).
  */
-export function localBuildCommand(registry: string, image: DeployImage): string[] {
+export function localBuildCommand(image: DeployImage): string[] {
   return [
     "docker", "buildx", "build", "--platform", "linux/amd64", "--provenance=false", "--sbom=false",
     "--file", image.file,
     ...Object.entries(image.buildArgs).flatMap(([name, value]) => ["--build-arg", `${name}=${value}`]),
-    "--tag", `${registry}.azurecr.io/${image.repository}:${image.tag}`, "--push", ".",
+    "--tag", imageName(image.repository, image.tag), "--push", ".",
   ];
+}
+
+/**
+ * True when GHCR has the image. The packages are public, so an anonymous token reads them; a private package answers
+ * no token and counts as missing (the deploy then stops with the message below).
+ */
+export async function imageInGhcr(name: string): Promise<boolean> {
+  const [repository, tag] = name.slice(`${IMAGE_REGISTRY}/`.length).split(":") as [string, string];
+  const path = `${IMAGE_REGISTRY.slice("ghcr.io/".length)}/${repository}`;
+  const token = await fetch(`https://ghcr.io/token?scope=repository:${path}:pull`).then(
+    (response) => (response.ok ? (response.json() as Promise<{ token?: string }>) : null),
+    () => null,
+  );
+  if (!token?.token) return false;
+  return fetch(`https://ghcr.io/v2/${path}/manifests/${tag}`, {
+    method: "HEAD",
+    headers: { Authorization: `Bearer ${token.token}`, Accept: "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json" },
+  }).then((response) => response.status === 200, () => false);
 }
 
 /** The text of a missing image: how to get it. */
 export function missingImageMessage(name: string): string {
   return (
-    `the image ${name} is not in the registry. The deploy does not build images. Get it one of two ways:\n` +
+    `the image ${name} is not in GitHub Container Registry (or its package is private). The deploy does not build images. Get it one of two ways:\n` +
     `  - GitHub Actions: push the release tag v<version> (.github/workflows/release.yml, job "image", builds and pushes it);\n` +
-    `  - this computer, with Docker and buildx: run the deploy again with --build local (docs/deploy.md).`
+    `  - this computer, with Docker and buildx: run docker login ghcr.io, then the deploy again with --build local (docs/deploy.md).`
   );
 }
 
@@ -487,8 +510,6 @@ export const MODULE = resolve(import.meta.dir, "..", "infra", "switchboard.bicep
 
 export interface ModuleIds {
   environmentId: string;
-  /** The resource group of the container registry: the deploy's own (platform ADR 0008). */
-  registryResourceGroup: string;
   image: string;
   tag: string;
   tenantId: string;
@@ -531,8 +552,6 @@ export function moduleParameters(d: Deployment, ids: ModuleIds, deployApp: boole
     prefix: d.prefix,
     appName: d.appName,
     environmentId: ids.environmentId,
-    registryName: d.registry,
-    registryResourceGroup: ids.registryResourceGroup,
     image: ids.image,
     imageTag: ids.tag,
     deployApp,
@@ -724,29 +743,20 @@ async function main(): Promise<void> {
 
   // The tag of the images: the release tag, else this checkout's short commit.
   const tag = d.imageTag ?? (d.dryRun ? "<git short sha>" : (await Bun.$`git rev-parse --short HEAD`.text()).trim());
-  const image = `${d.registry}.azurecr.io/switchboard:${tag}`;
+  const image = imageName("switchboard", tag);
 
-  step(`Images: in the registry ${d.registry}${d.build === "local" ? " (--build local: a missing image is built here)" : ""}`);
+  step(`Images: in GitHub Container Registry (${IMAGE_REGISTRY})${d.build === "local" ? " (--build local: a missing image is built here)" : ""}`);
   // Before the first change in Azure. The deploy builds nothing in Azure: GitHub Actions or --build local builds.
-  let registryLogin = false;
   for (const wanted of deployImages(d, tag)) {
-    const name = `${d.registry}.azurecr.io/${wanted.repository}:${wanted.tag}`;
-    const there = await azRun(["acr", "repository", "show", ...sub, "--name", d.registry, "--image", `${wanted.repository}:${wanted.tag}`, "--query", "digest", "-o", "tsv"]);
+    const name = imageName(wanted.repository, wanted.tag);
     if (d.dryRun) continue;
-    if (there.code === 0 && there.out) {
-      console.log(`  ${name} is in the registry`);
+    if (await imageInGhcr(name)) {
+      console.log(`  ${name} is in GHCR`);
       continue;
     }
-    if (there.code !== 0 && !/not found|NAME_UNKNOWN|MANIFEST_UNKNOWN|RepositoryNotFound/i.test(there.err)) {
-      throw new Error(`cannot read ${name} in the registry:\n${there.err}`);
-    }
     if (d.build !== "local") throw new Error(missingImageMessage(name));
-    if (!registryLogin) {
-      await az(["acr", "login", ...sub, "--name", d.registry]);
-      registryLogin = true;
-    }
-    console.log(`  --build local: ${name} is built with docker buildx and pushed`);
-    const child = Bun.spawn(localBuildCommand(d.registry, wanted), { cwd: resolve(import.meta.dir, ".."), stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+    console.log(`  --build local: ${name} is built with docker buildx and pushed (after docker login ghcr.io)`);
+    const child = Bun.spawn(localBuildCommand(wanted), { cwd: resolve(import.meta.dir, ".."), stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     if ((await child.exited) !== 0) throw new Error(`the local build of ${name} failed (docker buildx)`);
     console.log(`  ${name}: built and pushed`);
   }
@@ -758,12 +768,6 @@ async function main(): Promise<void> {
     az(["deployment", "group", "create", ...rg, "--name", `${d.prefix}-environment`, "--template-file", template, "-o", "none"]),
   );
   const environmentId = await read(["containerapp", "env", "show", ...rg, "--name", n.environment, "--query", "id", "-o", "tsv"], "<environment id>");
-  const registryResourceGroup = await read(["acr", "show", ...sub, "--name", d.registry, "--query", "resourceGroup", "-o", "tsv"], d.resourceGroup);
-  // Each product deploys alone: the registry is switchboard's own, in its resource group (platform ADR 0008).
-  if (!d.dryRun && registryResourceGroup.toLowerCase() !== d.resourceGroup.toLowerCase()) {
-    throw new Error(`the registry ${d.registry} is in the resource group ${registryResourceGroup || "<not found>"}, not in ${d.resourceGroup}; use switchboard's own registry`);
-  }
-
   step("Existing resources: switchboard's Key Vault and the storage account");
   // An existing vault (an earlier deploy, or an Azure resource move) is not written again: an ARM PUT replaces the
   // properties that the module does not set, and a vault in another region stops the deploy. The module only sets the
@@ -793,7 +797,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const ids = { environmentId, registryResourceGroup, image, tag, tenantId, createVault };
+  const ids = { environmentId, image, tag, tenantId, createVault };
   /** One step of the module infra/switchboard.bicep. Returns its outputs. */
   const platform = platformStatusFromEnv(process.env);
   const deployModule = (deployApp: boolean) =>

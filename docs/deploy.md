@@ -5,16 +5,15 @@ when there are no requests, an embedded SQLite file that Litestream keeps in Blo
 Vault for the secrets. No database server, nothing billed by the hour while it sleeps.
 
 Switchboard deploys alone (platform ADR 0008, "each product deploys alone"): everything it runs on is in one resource
-group (`<resource-group>` below). That is the Container Apps environment, the container registry, the managed
+group (`<resource-group>` below). That is the Container Apps environment, the managed
 identities (`<prefix>-id`, and one for the Azure DevOps upstream, `<ado identity>` below), the vault, the storage and the
-log workspace. The deploy refuses a registry or an `upstreamIdentities` entry in another resource group. Its deploy
+log workspace. The deploy refuses an `upstreamIdentities` entry in another resource group. Its deploy
 app (`<deploy app>` below) has roles only in that group.
 
 | Resource (in `<resource-group>`; defaults for the prefix `switchboard`) | Name |
 | --- | --- |
 | Container app | `switchboard` |
 | Container Apps environment, Log Analytics | `switchboard-env`, `switchboard-logs` |
-| Container registry (Basic) | `<registry>` (globally unique) |
 | Key Vault | `<vault>` (globally unique) |
 | Storage account (SQLite replica, container `sqlite`) | `<storage account>` (globally unique) |
 | Managed identities | `switchboard-id`, `<ado identity>` |
@@ -40,10 +39,10 @@ app (`<deploy app>` below) has roles only in that group.
      object ID, audience `api://AzureADTokenExchange`; the identity's IDs are deploy outputs). No secret is needed.
    Make this registration yourself, once. Sand does not make it: since Sand 0.19.0, Sand deploys no Switchboard and
    makes no Switchboard registration (see "After the deploy: Sand").
-2. **Switchboard's container registry**, in the resource group of the profile. It only stores the images: nothing
-   builds in it (no `az acr build`, no ACR Task; their build time is billed). The release workflow builds the images
-   in GitHub Actions and pushes them; a deploy with no CI builds them on your computer with `--build local` (see
-   "Deploy"). The deploy refuses a registry in another resource group.
+2. **GitHub Container Registry**: the images (`ghcr.io/nquandt/<image>`) are public packages, so nothing is needed in
+   Azure for them. The release workflow builds and pushes them in GitHub Actions; a deploy with no CI builds them on
+   your computer with `--build local` (see "Deploy"). A new package is private after its first push: make it public
+   (`gh api -X PATCH user/packages/container/<name> -f visibility=public`), so that the app pulls with no credential.
 3. **The seed configuration**: a JSON file like `switchboard.example.json` with the upstreams and rules. It is read
    on the first start only; later changes go through the admin area (`/app/#/admin`) and `/api/admin/*`, which keep
    each version with who changed it.
@@ -54,7 +53,6 @@ app (`<deploy app>` below) has roles only in that group.
   "subscription": "<subscription ID>",
   "resourceGroup": "<resource-group>",
   "location": "eastus2",
-  "registry": "<registry name>",
   "entraApiClientId": "<switchboard API app client ID>",
   "sandAppId": "<client ID of Sand's managed identity>",
   "seedConfig": "switchboard-seed.json",
@@ -98,8 +96,7 @@ group. In the examples here it is `<ado identity>`.
 
 `azureDevOpsSidecar` (flag `--azure-devops-sidecar`, default false): the Azure DevOps MCP sidecar for the preset
 `azure-devops-local` ([presets/azure-devops-local.md](presets/azure-devops-local.md)). The container app gets a second
-container, `azure-devops-mcp`, that listens on 127.0.0.1:8090 only. Its image is `azure-devops-mcp:<tag>` in the same
-registry: a release publishes it; for another tag, `--build local` builds it from `images/azure-devops-mcp/Dockerfile`
+container, `azure-devops-mcp`, that listens on 127.0.0.1:8090 only. Its image is `ghcr.io/nquandt/azure-devops-mcp:<tag>`: a release publishes it; for another tag, `--build local` builds it from `images/azure-devops-mcp/Dockerfile`
 (the original `@azure-devops/mcp` behind the [MCP adapter](adapter.md)). The sidecar has no organization: the upstream (in the admin area) names it in
 its URL, `http://127.0.0.1:8090/mcp/<organization>`.
 
@@ -187,7 +184,7 @@ delete). Switchboard recovers it when an admin uses the name again.
 
 ```sh
 bun scripts/deploy.ts --config <profile> --dry-run                   # the plan, no Azure call
-bun scripts/deploy.ts --config <profile> --image-tag v0.13.0         # a release: its images are in the registry
+bun scripts/deploy.ts --config <profile> --image-tag v0.13.0         # a release: its images are in GHCR
 bun scripts/deploy.ts --config <profile> --build local               # no CI: build the missing images here
 ```
 
@@ -197,10 +194,10 @@ The steps, each safe to run again:
 2. The images, before the first change in Azure. The deploy builds nothing in Azure. The tag is `imageTag`
    (`--image-tag`, a release such as `v0.13.0`), else the short commit of this checkout. The images are
    `switchboard:<tag>`, and `azure-devops-mcp:<tag>` with `azureDevOpsSidecar`, and `mcp-tunnel:<tag>` with
-   `mcpHosts`. An image that is in the registry is used as it is. A missing image stops the deploy with the two ways
+   `mcpHosts`. An image that is in GHCR is used as it is. A missing image stops the deploy with the two ways
    to get it: the release workflow (a tag `v<version>`; its job `image` builds and pushes), or `--build local`.
 3. The resource group, the Log Analytics workspace and the Container Apps environment.
-4. The module `infra/switchboard.bicep`, first step: the identity (AcrPull on the registry), the storage account (no
+4. The module `infra/switchboard.bicep`, first step: the identity, the storage account (no
    shared keys, no public blobs), switchboard's Key Vault and the roles of the identity ("Storage Blob Data
    Contributor" on the store, the two officer roles on the vault).
 5. The secrets. You get "Key Vault Secrets Officer" on the vault. The seal key is made once (32 random bytes, through
@@ -213,17 +210,16 @@ The steps, each safe to run again:
 ### Deploy without CI: `--build local`
 
 A tenant with no GitHub Actions (or a deploy from a computer) builds the images on the computer:
-`--build local` (a flag, not a profile field). For each missing image, the deploy signs in to the registry
-(`az acr login`), then runs the local Docker:
+`--build local` (a flag, not a profile field). For each missing image, the deploy runs the local Docker (sign in first with `docker login ghcr.io`):
 
 ```sh
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --file <Dockerfile> \
-  [--build-arg IMAGE_TAG=<tag>] --tag <registry>.azurecr.io/<image>:<tag> --push .
+  [--build-arg IMAGE_TAG=<tag>] --tag ghcr.io/nquandt/<image>:<tag> --push .
 ```
 
 You need Docker with buildx (Docker Desktop has it; on an ARM computer buildx emulates linux/amd64, which is slow for
-the Rust build of `mcp-tunnel`), and the right to push to the registry (`AcrPush`, or Owner or Contributor on it).
-An image whose tag is already in the registry is not built again. Without `--image-tag`, the tag is the short commit:
+the Rust build of `mcp-tunnel`), and a token that can push to GHCR (`docker login ghcr.io`, with `write:packages`).
+An image whose tag is already in GHCR is not built again. Without `--image-tag`, the tag is the short commit:
 commit first, because the build takes the files of the folder, also changes that are not committed. To deploy a
 release by hand, check out its tag and give the same tag:
 
@@ -244,15 +240,15 @@ Microsoft Graph reads: the service principal needs the Graph application permiss
 both run on GitHub-hosted runners (`ubuntu-24.04`) and sign in to Azure with OIDC (`azure/login`):
 
 - **`image`**: on a tag only. It builds the images with Docker buildx (linux/amd64, layers in the GitHub Actions
-  cache) and pushes them to switchboard's registry. An image whose tag is in the registry is not built again. No ACR
-  Task.
-- **`release`**, after `image`: the type check and the tests, the module, the registry cleanup, the deploy of that
+  cache) and pushes them to GHCR (`ghcr.io/nquandt/<image>`) with the workflow's token (`packages: write`). An image whose tag
+  is in GHCR is not built again.
+- **`release`**, after `image`: the type check and the tests, the module, the deploy of that
   tag, and the platform dashboard. The Azure CLI is on the runner; `az bicep` uses a Bicep binary that the workflow
   checks against its SHA-256.
 
 - **A tag `v<version>`** (the version in `package.json` and the CHANGELOG): both jobs (see "Releases").
 - **A manual run** deploys a release that exists again. The job `image` does not run; the deploy stops when the
-  image is not in the registry. The environment `poc` accepts only tag refs, so run the workflow on the tag
+  image is not in GHCR. The environment `poc` accepts only tag refs, so run the workflow on the tag
   (`--ref`); a run on `main` is refused by the environment:
 
 ```sh
@@ -265,7 +261,6 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 | Name | Secret | What |
 | --- | --- | --- |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | yes | The deploy app `<deploy app>` (OIDC; these are IDs, not credentials). Both jobs sign in with it: the same federated credential (environment `poc`) |
-| `SWITCHBOARD_REGISTRY` | yes | Switchboard's registry; the same as the profile's `registry` |
 | `SWITCHBOARD_DEPLOY_PROFILE` | yes | The profile, JSON text |
 | `SWITCHBOARD_SEED_CONFIG` | yes | The seed configuration, JSON text |
 | `SWITCHBOARD_IDENTITIES` | yes, optional | The agent identities, in the format of Sand's `SAND_IDENTITIES` |
@@ -281,16 +276,8 @@ resource ID, and the profile's `subscription`, `registry`, `vaultName`, `storage
 The workflow writes the three files into one folder, `$RUNNER_TEMP/deploy`: `profile.json`, the seed with the name in
 the profile's `seedConfig`, and the identities with the name in the profile's `identities`. So `seedConfig` and
 `identities` must be plain file names (`switchboard-seed.json`, `identities.json`). The workflow stops with an error
-when a secret is missing, when the profile's registry is not `SWITCHBOARD_REGISTRY`, when the profile names
-`identities` without the secret, or when the secret is set and the profile has no `identities`. It removes the folder
-at the end. Before the deploy, the step "Registry cleanup" keeps the registry in the storage of its SKU (Basic:
-10 GB): for each of `switchboard`, `azure-devops-mcp` and `mcp-tunnel`, `scripts/registry-cleanup.ts` keeps the
-newest 10 version tags, the tag being deployed, the images that the live app runs, and (for `mcp-tunnel`) the tag
-`src-<hash>` of this source. It deletes the other tags (commit tags of `--build local` deploys too) and the untagged
-manifests with `az acr repository delete` / `untag` (no `az acr purge`, which is a Task). It deletes nothing when the
-tag being deployed is not in the repository or the app cannot be read, and a failure never fails the release. A dry
-run: `bun scripts/registry-cleanup.ts --registry <name> --repository switchboard --tag <tag> --resource-group <group>
---app switchboard --dry-run`. Then the workflow runs:
+when a secret is missing, when the profile names `identities` without the secret, or when the secret is set and the
+profile has no `identities`. It removes the folder at the end. Then the workflow runs:
 
 ```sh
 bun scripts/deploy.ts --config "$RUNNER_TEMP/deploy/profile.json" --image-tag <tag>
@@ -303,7 +290,6 @@ A profile (the POC has this form):
   "subscription": "<subscription ID>",
   "resourceGroup": "<resource-group>",
   "location": "<region>",
-  "registry": "<registry>",
   "prefix": "switchboard",
   "entraApiClientId": "<client ID of the switchboard API app>",
   "sandAppId": "<client ID of Sand's managed identity>",
@@ -339,10 +325,7 @@ live status of the products. All its settings are optional; without them the rel
 The deploy app `<deploy app>` has roles only in `<resource-group>`:
 
 - "Owner" on the resource group (it makes resources and role assignments, and assigns `<ado identity>` to the
-  container app). The registry is in the same group, so the nested deployment of the AcrPull role needs no role
-  elsewhere;
-- `AcrPush` on the registry (the push of the job `image`, `az acr repository show`); "Owner" on the group also lets
-  it delete old images (the registry cleanup);
+  container app);
 - the Graph application permission `Application.Read.All` (see above).
 
 Its federated credential trusts only this repository's environment `poc`. GitHub sends the ID-based subject
@@ -392,8 +375,8 @@ an existing Container Apps environment and makes switchboard's own Key Vault:
 
 | Parameter | |
 | --- | --- |
-| `environmentId`, `registryName`, `registryResourceGroup` | where it runs and where the image is |
-| `image`, `imageTag` | the image, such as `<registry>.azurecr.io/switchboard:v0.1.0` |
+| `environmentId` | where it runs |
+| `image`, `imageTag` | the image, such as `ghcr.io/nquandt/switchboard:v0.1.0` |
 | `vaultName` | switchboard's Key Vault, in this resource group. Empty: a generated name |
 | `storageName` | the storage account of the SQLite replica, in this resource group. Empty: a generated name |
 | `createVault` | `true` (default): create the vault, or update it to the module's settings. `false`: the vault exists; only set the roles |
@@ -412,25 +395,24 @@ time before the container app can use it.
 
 ## Releases
 
-The registry is switchboard's own (`<registry>` in `<resource-group>`), private. A tag `v<version>` (the version
+The images and the module are public packages in GitHub Container Registry (`ghcr.io/nquandt`), not in Azure. A tag `v<version>` (the version
 in `package.json`) runs `.github/workflows/release.yml`. It writes these with the same tag, never writes a tag twice
-(a tag that is in the registry is not built or published again), and then deploys the tag (see "The release
+(a tag that is in GHCR is not built or published again), and then deploys the tag (see "The release
 workflow"):
 
-- the image `<registry>.azurecr.io/switchboard:v<version>` (job `image`, GitHub Actions);
+- the image `ghcr.io/nquandt/switchboard:v<version>` (job `image`, GitHub Actions);
 - the sidecar images `azure-devops-mcp:v<version>` and `mcp-tunnel:v<version>` (the tunnel gateway, a Rust build;
   job `image`);
-- the module `br:<registry>.azurecr.io/bicep/switchboard:v<version>` (`az bicep publish`, job `release`, after the
+- the module `br:ghcr.io/nquandt/bicep/switchboard:v<version>` (`az bicep publish`, job `release`, after the
   type check and the tests).
 
 The Rust build of `mcp-tunnel` is slow, so the release also tags that image `mcp-tunnel:src-<hash>`. The hash comes
 from the files `tunnel/Cargo.toml`, `tunnel/Cargo.lock`, `tunnel/src` and `images/mcp-tunnel/Dockerfile` in the Git
-index. When that tag is already in the registry, the release copies it to `mcp-tunnel:v<version>` with
-`az acr import` (a copy in the registry, not a build) and does not build. The other layers come from the GitHub
+index. When that tag is already in GHCR, the release copies its manifest to `mcp-tunnel:v<version>` with
+`docker buildx imagetools create` (a copy, not a build) and does not build. The other layers come from the GitHub
 Actions cache (`type=gha`, one scope per image) when they did not change.
 
-The images are built in GitHub Actions, never in the registry (no `az acr build` or ACR Task: its build time is
-billed). Each image is one manifest for linux/amd64, with no provenance or SBOM attestation.
+The images are built in GitHub Actions and pushed to GHCR. Each image is one manifest for linux/amd64, with no provenance or SBOM attestation.
 
 ```sh
 # Release: set the version in package.json and the CHANGELOG, merge, then

@@ -2,8 +2,8 @@
 // embedded SQLite file that Litestream keeps in Blob Storage, and switchboard's own Key Vault.
 //
 // scripts/deploy.ts deploys it; it makes the environment first. The release workflow also publishes this file to the
-// container registry as br:<registry>.azurecr.io/bicep/switchboard:v<version>, next to the image
-// switchboard:v<version>. Sand deployed it bundled until Sand 0.19.0; Sand deploys no switchboard now (docs/deploy.md).
+// GitHub Container Registry as br:ghcr.io/nquandt/bicep/switchboard:v<version>, next to the image
+// ghcr.io/nquandt/switchboard:v<version>. Sand deployed it bundled until Sand 0.19.0; Sand deploys no switchboard now (docs/deploy.md).
 //
 // Deploy it twice, as sand's infra/control.bicep: first with deployApp=false (the identity, the store, the vault, the
 // roles), then with deployApp=true (the service). Azure needs some time before a new role works; the container app
@@ -49,13 +49,7 @@ param appName string = prefix
 @description('The resource ID of the Container Apps environment.')
 param environmentId string
 
-@description('The name of the container registry that holds the image.')
-param registryName string
-
-@description('The resource group of the container registry.')
-param registryResourceGroup string = resourceGroup().name
-
-@description('The image with the registry and the tag, such as "<registry>.azurecr.io/switchboard:v0.1.0". Needed when deployApp is true.')
+@description('The image with the registry and the tag, such as "ghcr.io/nquandt/switchboard:v0.1.0" (GitHub Container Registry, public: no pull role). Needed when deployApp is true.')
 param image string = ''
 
 @description('The tag of the image, reported by GET /healthz. Empty: the part of the image after the last ":".')
@@ -119,7 +113,7 @@ param memory string = '0.5Gi'
 @description('Run the Azure DevOps MCP sidecar (the preset azure-devops-local). The upstream URL names the organization.')
 param azureDevOpsSidecar bool = false
 
-@description('The image of the Azure DevOps MCP sidecar. Empty: azure-devops-mcp with the registry and the tag of image.')
+@description('The image of the Azure DevOps MCP sidecar. Empty: azure-devops-mcp with the tag of image.')
 param azureDevOpsMcpImage string = ''
 
 @description('The port of the sidecar on 127.0.0.1. The upstream URL is http://127.0.0.1:<port>/mcp/<organization>.')
@@ -128,7 +122,7 @@ param azureDevOpsMcpPort int = 8090
 @description('The sandbox group of the MCP hosts, in this resource group. Empty: no MCP hosts (no group, no gateway).')
 param mcpHostsGroup string = ''
 
-@description('The image of the tunnel gateway. Empty: mcp-tunnel with the registry and the tag of image.')
+@description('The image of the tunnel gateway. Empty: mcp-tunnel with the tag of image.')
 param mcpTunnelImage string = ''
 
 @description('The platform dashboard (platform ADR 0009), optional: the endpoint IDs that may ask for the status, separated by commas. Set: the vault must have the secret platform-status-key (scripts/deploy.ts writes it). Empty: no status endpoint.')
@@ -212,20 +206,6 @@ var roleSandboxGroupDataOwner = 'c24cf47c-5077-412d-a19c-45202126392c'
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${prefix}-id'
   location: location
-}
-
-resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
-  name: registryName
-  scope: resourceGroup(registryResourceGroup)
-}
-
-module registryPull 'acr-pull.bicep' = {
-  name: '${prefix}-acr-pull'
-  scope: resourceGroup(registryResourceGroup)
-  params: {
-    registryName: registryName
-    principalId: identity.properties.principalId
-  }
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
@@ -329,7 +309,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false }
-      registries: [{ server: registry.properties.loginServer, identity: identity.id }]
       secrets: concat(
         [{ name: 'seal-key', keyVaultUrl: '${vaultUri}secrets/${sealSecret}', identity: identity.id }],
         staticSecretRefs,
@@ -394,7 +373,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
       }
     }
   }
-  dependsOn: [registryPull, replicaWrite, vaultCreate, vaultSecretsOfficer, vaultCryptoOfficer, sandboxGroupDataOwner]
+  dependsOn: [replicaWrite, vaultCreate, vaultSecretsOfficer, vaultCryptoOfficer, sandboxGroupDataOwner]
 }
 
 output identityId string = identity.id

@@ -143,7 +143,7 @@ const declared = new Map([...bicep.matchAll(/^param (\w+) \w+( =)?/gm)].map((m) 
 
 test("the module parameters are the parameters of infra/switchboard.bicep, with no secret value", () => {
   const d = parseDeployment([], profile(), files, "/x/profiles");
-  const ids = { environmentId: "env-id", registryResourceGroup: "rg-switchboard", image: "switchboardacr.azurecr.io/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
+  const ids = { environmentId: "env-id", image: "ghcr.io/nquandt/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
   const { parameters } = moduleParameters(d, ids, true);
   for (const name of Object.keys(parameters)) expect(declared.has(name)).toBe(true);
   for (const [name, hasDefault] of declared) if (!hasDefault) expect(parameters).toHaveProperty(name);
@@ -153,7 +153,6 @@ test("the module parameters are the parameters of infra/switchboard.bicep, with 
     staticSecrets: { value: ["DOCS_MCP_TOKEN"] },
     vaultName: { value: resourceNames(d).vault },
     createVault: { value: true },
-    registryResourceGroup: { value: "rg-switchboard" },
     minReplicas: { value: 0 },
     deployApp: { value: true },
   });
@@ -167,7 +166,7 @@ test("the module parameters are the parameters of infra/switchboard.bicep, with 
 });
 
 test("publicUrl: empty by default (the module uses the app's own address), or an https origin such as a custom domain", () => {
-  const ids = { environmentId: "env-id", registryResourceGroup: "rg-switchboard", image: "switchboardacr.azurecr.io/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
+  const ids = { environmentId: "env-id", image: "ghcr.io/nquandt/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
   expect(moduleParameters(parseDeployment([], profile(), files, "/x/profiles"), ids, true).parameters.publicUrl).toEqual({ value: "" });
   const custom = parseDeployment([], profile({ publicUrl: "https://Switchboard.example.com/" }), files, "/x/profiles");
   expect(moduleParameters(custom, ids, true).parameters.publicUrl).toEqual({ value: "https://switchboard.example.com" });
@@ -181,7 +180,7 @@ test("publicUrl: empty by default (the module uses the app's own address), or an
 });
 
 test("azureDevOpsSidecar turns on the Azure DevOps MCP sidecar, with the pinned source of its image", () => {
-  const ids = { environmentId: "env-id", registryResourceGroup: "rg-switchboard", image: "switchboardacr.azurecr.io/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
+  const ids = { environmentId: "env-id", image: "ghcr.io/nquandt/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
   expect(moduleParameters(parseDeployment([], profile(), files, "/x/profiles"), ids, true).parameters.azureDevOpsSidecar).toEqual({ value: false });
   const d = parseDeployment([], profile({ azureDevOpsSidecar: true }), files, "/x/profiles");
   expect(moduleParameters(d, ids, true).parameters.azureDevOpsSidecar).toEqual({ value: true });
@@ -241,7 +240,7 @@ test("sameRegion compares the display name and the name of a region", () => {
 });
 
 describe("mcpHosts", () => {
-  const ids = { environmentId: "env-id", registryResourceGroup: "rg-switchboard", image: "switchboardacr.azurecr.io/switchboard:v0.9.0", tag: "v0.9.0", tenantId: "tenant" };
+  const ids = { environmentId: "env-id", image: "ghcr.io/nquandt/switchboard:v0.9.0", tag: "v0.9.0", tenantId: "tenant" };
 
   test("off by default: no parameter, so the deploy is the same as before", () => {
     const d = parseDeployment([], profile(), files, "/x/profiles");
@@ -331,7 +330,7 @@ function vaultSecretUrl(name: string): string {
 describe("the platform dashboard (platform ADR 0009)", () => {
   const KEY = "ab".repeat(32);
   const DASH = "cd".repeat(32);
-  const ids = { environmentId: "env-id", registryResourceGroup: "rg-switchboard", image: "switchboardacr.azurecr.io/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
+  const ids = { environmentId: "env-id", image: "ghcr.io/nquandt/switchboard:v0.1.0", tag: "v0.1.0", tenantId: "tenant" };
 
   test("the status endpoint is on only with the key and the dashboard IDs", () => {
     expect(platformStatusFromEnv({})).toBeNull();
@@ -378,19 +377,19 @@ describe("images: the deploy never builds in Azure", () => {
 
   test("--build local: docker buildx for linux/amd64, one manifest, pushed; the image tag goes to /healthz", () => {
     const [image] = deployImages({ azureDevOpsSidecar: false, mcpHosts: null }, "v0.12.0");
-    expect(localBuildCommand("sb", image!)).toEqual([
+    expect(localBuildCommand(image!)).toEqual([
       "docker", "buildx", "build", "--platform", "linux/amd64", "--provenance=false", "--sbom=false",
-      "--file", "Dockerfile", "--build-arg", "IMAGE_TAG=v0.12.0", "--tag", "sb.azurecr.io/switchboard:v0.12.0", "--push", ".",
+      "--file", "Dockerfile", "--build-arg", "IMAGE_TAG=v0.12.0", "--tag", "ghcr.io/nquandt/switchboard:v0.12.0", "--push", ".",
     ]);
   });
 
-  test("a missing image names the two ways to get it; the script has no ACR build", () => {
-    const text = missingImageMessage("sb.azurecr.io/switchboard:v0.12.0");
+  test("a missing image names the two ways to get it; the images and the release are in GHCR, no ACR", () => {
+    const text = missingImageMessage("ghcr.io/nquandt/switchboard:v0.12.0");
     expect(text).toContain("job \"image\"");
     expect(text).toContain("--build local");
     const script = readFileSync(join(import.meta.dir, "..", "scripts", "deploy.ts"), "utf8");
-    expect(script).not.toMatch(/"acr", "build"|"acr", "run"|"acr", "task"/);
+    expect(script).not.toMatch(/"acr", "build"|"acr", "run"|"acr", "task"|azurecr\.io|"acr"/);
     const release = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8");
-    expect(release).not.toMatch(/az acr build|az acr run|az acr task/);
+    expect(release).not.toMatch(/az acr|azurecr\.io|SWITCHBOARD_REGISTRY/);
   });
 });
