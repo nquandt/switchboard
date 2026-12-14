@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Release workflow: the job `release` has `packages: read` (it only checks that the image is in GHCR), not `write`.
+  Comments and mcp-hosts.md no longer name the module publish (removed in 0.14.1).
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not

@@ -157,7 +157,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      packages: write
+      # Read only: the job checks that the image is in GHCR. The job "image" pushes it.
+      packages: read
     # One deploy of the POC at a time; a run is never cancelled in the middle of a deploy.
     concurrency:
       group: release-poc
@@ -167,7 +168,7 @@ jobs:
       BUILD: ${{ github.event_name == 'push' }}
       # Only whether the platform dashboard is set ("true" or "false"), not its address.
       DASHBOARD: ${{ secrets.PLATFORM_DASHBOARD_URL != '' }}
-      # The Bicep CLI of az bicep build/publish, checked against its SHA-256 (as in ci.yml).
+      # The Bicep CLI of az bicep build, checked against its SHA-256 (as in ci.yml).
       BICEP_VERSION: v0.49.2
       BICEP_SHA256: 0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5
     steps:
