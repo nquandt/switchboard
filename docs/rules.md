@@ -16,6 +16,8 @@ editor there takes the same JSON as this page. `GET /api/admin/schema` gives the
 - `denyTools` narrows that rule's grant; another matching rule can still open the tool.
 - `arguments` limit each rule's grant. Configuration loading refuses overlapping callers' rules on a
   shared upstream when their argument filters differ, so another grant cannot bypass a filter.
+- `expires` (optional) ends a rule: from that time it grants nothing, and the other rules still apply. Use it for
+  temporary access, such as a write grant for one release. The check is at each list and call (no restart).
 - A profile (`/mcp/<profile>`) narrows what the rules grant: fewer upstreams, or a lower tier. The caller picks it,
   thus it never adds anything.
 
@@ -59,6 +61,7 @@ The tool result has `isError: true` and `structuredContent` `{ code: "denied", r
 | Reason | Meaning |
 | --- | --- |
 | `no_rule` | No rule opens the upstream for the caller. |
+| `grant_expired` | A rule opened the upstream for the caller, but its `expires` time is past. |
 | `profile_narrowed` | The profile leaves out the upstream or caps the tier. |
 | `tool_not_listed` | The `tools` of the upstream leave out the tool. |
 | `tool_denied` | The `denyTools` of each rule that opens the upstream leave out the tool. |
@@ -78,7 +81,8 @@ The admin editor and `POST /api/admin/config/check` give these warnings. A warni
 | `unknown_argument` | A filter names an argument that some of its tools do not have. |
 | `optional_argument_allow` | A filter with `allow` is on an optional argument: calls without it are refused. |
 | `rule_covered` | Another rule opens the same upstreams, at the same tier or higher, to all the callers of this rule with no limits: the `denyTools` and filters of this rule have no effect. |
-| `rule_adds_nothing` | Another rule opens the same upstreams, at the same tier or higher, to all the callers of this rule. |
+| `rule_adds_nothing` | Another rule opens the same upstreams, at the same tier or higher, to all the callers of this rule. A rule that ends before this one does not count. |
+| `rule_expired` | The `expires` time of the rule is past: the rule grants nothing. |
 | `deny_tools_all` | `denyTools` leaves out every tool that the rule opens. |
 | `profile_empty` | The `upstreams` of the profile is empty: the profile gives no tool. |
 
@@ -97,6 +101,7 @@ The admin editor and `POST /api/admin/config/check` give these warnings. A warni
 | `rules[].arguments[].allow` | list of string | no | Only these values are allowed (patterns: an exact value, or a prefix and '*'). A call without the argument is refused. A list argument: each value must be allowed. Examples: `["my-org","acme-*"]`. |
 | `rules[].arguments[].deny` | list of string | no | These values are refused (patterns as in allow). A list argument: one refused value refuses the call. Default: `[]`. Examples: `["secret-*"]`. |
 | `rules[].arguments[].ignoreCase` | boolean | no | Compare the values with no difference between upper and lower case (GitHub owners and repositories). Default: `false`. |
+| `rules[].expires` | string | no | When the rule ends: an ISO 8601 date and time with a time zone. From that time the rule grants nothing (a call it opened gets the reason grant_expired). Not set: the rule does not end. Examples: `"2027-03-31T18:00:00Z"`. |
 | `profiles` | map of object | no | The profiles, by name. Default: `{}`. |
 | `profiles.<name>.upstreams` | list of string | no | Only these upstreams of the grants. Not set: all of them. |
 | `profiles.<name>.maxTier` | `read` \| `write` \| `destructive` | no | At most this tier. Not set: the tier of the rules. |

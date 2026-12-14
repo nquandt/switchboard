@@ -247,6 +247,14 @@ export const RuleSchema = z
       description:
         "Limits on argument values of the tools this rule opens. Because callers get the union of matching rules, configuration loading refuses rules that overlap on an upstream but have different argument filters.",
     }),
+    expires: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .meta({
+        description:
+          "When the rule ends: an ISO 8601 date and time with a time zone. From that time the rule grants nothing (a call it opened gets the reason grant_expired). Not set: the rule does not end.",
+        examples: ["2027-03-31T18:00:00Z"],
+      }),
   })
   .meta({ description: "A rule: which callers get which upstreams, up to which tier, with which limits. A caller gets the union of its rules." });
 const Rule = RuleSchema;

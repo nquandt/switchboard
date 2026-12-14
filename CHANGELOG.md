@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Grants with an expiry: a rule takes an optional `expires` (an ISO 8601 date and time with a time zone). From that
+  time the rule grants nothing; the other rules still apply. A call that only that rule opened is denied with the
+  reason `grant_expired`. The checks warn about an ended rule (`rule_expired`), and a rule that ends first does not
+  cover another rule (`rule_adds_nothing`, `rule_covered`).
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not

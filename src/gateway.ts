@@ -145,7 +145,7 @@ export class Gateway {
 
   /** Each upstream the policy opens for this caller, with the reason, and its tools or why it has none. */
   async explain(caller: Caller, options: { grants?: Map<string, GrantReason>; listTools?: boolean } = {}): Promise<UpstreamView[]> {
-    const grants = options.grants ?? explainGrants(this.current, caller.attributes, caller.profile);
+    const grants = options.grants ?? explainGrants(this.current, caller.attributes, caller.profile, this.now());
     return Promise.all(
       [...grants].flatMap(([name, grant]) => {
         const upstream = this.upstreams.get(name);
@@ -213,14 +213,15 @@ export class Gateway {
     };
 
     const upstream = this.upstreams.get(upstreamName);
-    const reason = explainGrants(this.current, caller.attributes, caller.profile).get(upstreamName);
+    const reason = explainGrants(this.current, caller.attributes, caller.profile, this.now()).get(upstreamName);
     if (!upstream) {
       record("unknown_tool", null);
       return toolError("unknown_tool", `no tool ${name}`);
     }
     if (reason === undefined) {
-      const withoutProfile = caller.profile !== null && explainGrants(this.current, caller.attributes, null).has(upstreamName);
-      return deny(upstreamDenial(upstreamName, name, caller.profile, withoutProfile), null);
+      const withoutProfile = caller.profile !== null && explainGrants(this.current, caller.attributes, null, this.now()).has(upstreamName);
+      const beforeExpiry = explainGrants(this.current, caller.attributes, null, null).has(upstreamName);
+      return deny(upstreamDenial(upstreamName, name, caller.profile, withoutProfile, beforeExpiry), null);
     }
     let tools: UpstreamTool[];
     try {
@@ -256,11 +257,12 @@ export class Gateway {
     const toolName = split > 0 ? name.slice(split + SEPARATOR.length) : name;
     const upstream = this.upstreams.get(upstreamName);
     if (!upstream) return { decision: "unknown_tool", tier: null, message: `no upstream ${upstreamName || name}` };
-    const reason = explainGrants(this.current, caller.attributes, caller.profile).get(upstreamName);
+    const reason = explainGrants(this.current, caller.attributes, caller.profile, this.now()).get(upstreamName);
     const denied = (denial: Denial, tier: Tier | null): CallDecision => ({ decision: "denied", tier, message: denial.message, reason: denial.reason, rules: denial.rules ?? [], argument: denial.argument ?? null });
     if (reason === undefined) {
-      const withoutProfile = caller.profile !== null && explainGrants(this.current, caller.attributes, null).has(upstreamName);
-      return denied(upstreamDenial(upstreamName, name, caller.profile, withoutProfile), null);
+      const withoutProfile = caller.profile !== null && explainGrants(this.current, caller.attributes, null, this.now()).has(upstreamName);
+      const beforeExpiry = explainGrants(this.current, caller.attributes, null, null).has(upstreamName);
+      return denied(upstreamDenial(upstreamName, name, caller.profile, withoutProfile, beforeExpiry), null);
     }
     let tier = options.tier ?? null;
     if (options.listTools !== false) {
