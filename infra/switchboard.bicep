@@ -1,9 +1,8 @@
 // switchboard in an existing Container Apps environment: one container that sleeps when there are no requests, an
 // embedded SQLite file that Litestream keeps in Blob Storage, and switchboard's own Key Vault.
 //
-// scripts/deploy.ts deploys it; it makes the environment first. The release workflow also publishes this file to the
-// GitHub Container Registry as br:ghcr.io/nquandt/bicep/switchboard:v<version>, next to the image
-// ghcr.io/nquandt/switchboard:v<version>. Sand deployed it bundled until Sand 0.19.0; Sand deploys no switchboard now (docs/deploy.md).
+// scripts/deploy.ts deploys it; it makes the environment first. The release workflow compiles it and does not publish it
+// (the deploy reads it from the tag). Sand deployed it bundled until Sand 0.19.0; Sand deploys no switchboard now (docs/deploy.md).
 //
 // Deploy it twice, as sand's infra/control.bicep: first with deployApp=false (the identity, the store, the vault, the
 // roles), then with deployApp=true (the service). Azure needs some time before a new role works; the container app
