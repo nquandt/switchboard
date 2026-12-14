@@ -53,6 +53,9 @@
 - Upgrade notes: `docs/upgrade.md` (the procedure) and `docs/upgrades/unreleased.md` (what an operator must do or may
   do for the changes that have no version yet). Each version after 0.14.1 has a note `docs/upgrades/<version>.md`; a
   test checks that it is there and complete.
+- Sidecar image (`azure-devops-mcp`, also in `azure-devops-mcp-host`): `@azure/msal-node` 7.2.4, an npm `overrides`
+  entry over the ^5.5.0 of `@azure-devops/mcp` 2.11.1 (advisory GHSA-xcx6-jx8p-x3h5, the authorization code flow).
+  The sidecar runs the server with `--authentication envvar` and never uses that flow. The tool list is the same.
 - CI: a job `images` builds the images of the release (switchboard, azure-devops-mcp, mcp-tunnel) with no push, so
   that a bad Dockerfile or base image digest fails at the pull request, not at a release. On a pull request it builds
   only the images whose files changed. The layers are in the GitHub Actions cache. Not a required check.
