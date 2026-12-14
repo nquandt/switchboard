@@ -3,14 +3,14 @@
 # Build from the repository root:
 #   docker build -f images/azure-devops-mcp-host/Dockerfile -t azure-devops-mcp-host .
 # Or make a sandbox disk image: scripts/sandbox-disk.sh azure-devops-mcp-host <group> <disk name>
-FROM rust:1-alpine AS tunnel
+FROM rust:1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS tunnel
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY tunnel/Cargo.toml tunnel/Cargo.lock ./
 COPY tunnel/src ./src
 RUN cargo build --release --locked && cp target/release/mcp-tunnel /usr/local/bin/mcp-tunnel
 
-FROM node:24-alpine
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 WORKDIR /opt/server
 COPY images/azure-devops-mcp/package.json images/azure-devops-mcp/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force

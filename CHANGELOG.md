@@ -32,6 +32,15 @@
   for an agent identity or a service owner, the message says that an admin must connect it, at
   `<switchboard>/app/#/admin/agents/<owner>`. A credential that is not connected (`static`, `github-app`,
   `managed-identity`) gets no link. The base is `SWITCHBOARD_PUBLIC_URL`.
+- Kill switch of an upstream: `DELETE /api/admin/upstreams/<name>/connections` and the admin button "Delete all
+  connections" delete the stored connection of every owner for one upstream, and the connects that started and did not
+  come back. The audit record `admin.credential.delete_all` has the upstream and the count, never a value. Switchboard
+  does not revoke the tokens at the upstream. A token refresh that runs at that time no longer stores its tokens.
+- Images: each base image (`FROM`) has its tag and the digest of its multi-platform index (`node:24-alpine@sha256:…`),
+  so that a build uses the same base until a change in this repository. Dependabot (docker) proposes a new digest.
+- Upgrade notes: `docs/upgrade.md` (the procedure) and `docs/upgrades/unreleased.md` (what an operator must do or may
+  do for the changes that have no version yet). Each version after 0.14.1 has a note `docs/upgrades/<version>.md`; a
+  test checks that it is there and complete.
 
 ## 0.14.1
 
