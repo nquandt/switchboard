@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI: a job `tunnel` runs `cargo test --locked` for mcp-tunnel on every pull request (before, only a release built
+  it). Dependabot also watches the sidecar's `@azure-devops/mcp`, the tunnel crates and the Docker base images.
+
 ## 0.14.0
 
 **Breaking (release workflow and deploy):** the images (`ghcr.io/nquandt/<image>`) are in GitHub Container Registry, not
