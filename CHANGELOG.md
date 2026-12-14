@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: a job `tunnel` runs `cargo test --locked` for mcp-tunnel on every pull request (before, only a release built
+  it). Dependabot also watches the sidecar's `@azure-devops/mcp`, the tunnel crates and the Docker base images.
 - Release workflow: the job `release` has `packages: read` (it only checks that the image is in GHCR), not `write`.
   Comments and mcp-hosts.md no longer name the module publish (removed in 0.14.1).
 - Bun 1.4.5 (`mise.toml` and the image `oven/bun:1.4.5-slim`).
