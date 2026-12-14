@@ -141,6 +141,14 @@ export function upstreamDenial(upstream: string, qualified: string, profile: str
   return { reason: "no_rule", message: `Denied: no rule opens the upstream ${upstream} for you, thus not ${qualified}.` };
 }
 
+/**
+ * The denial of a call that a rule allowed until it ended: the caller still has the upstream (another rule), but the
+ * rule that allowed this tool, this tier or these arguments has ended.
+ */
+export function toolExpiredDenial(qualified: string): Denial {
+  return { reason: "grant_expired", message: `Denied: your access to ${qualified} has ended.` };
+}
+
 /** Why the policy refuses this tool, or null when it allows it. */
 export function toolDenial(upstream: UpstreamConfig, tool: string, qualified: string, tier: Tier, reason: GrantReason): Denial | null {
   if (upstream.tools && !upstream.tools.includes(tool)) {

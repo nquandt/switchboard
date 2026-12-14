@@ -64,6 +64,16 @@ export function ToolsPage({ api, profiles, onConnect }: { api: Api; profiles: st
             {view.grant.cappedBy && `; the profile ${view.grant.cappedBy} lowers it to ${view.grant.tier}`}
           </p>
           {view.status === "upstream_error" && <p className="mt-2 text-sm text-rose-700 dark:text-rose-300">{view.error}</p>}
+          {view.status === "ok" && view.tools.length === 0 && view.denied.length === 0 && (
+            <p className="mt-2 text-sm text-slate-500">
+              No tool of this upstream is in the tiers that your rules allow (up to {view.grant.tier}). A tool with no annotations counts as destructive; an admin can give
+              it a tier (tiers of the upstream).
+            </p>
+          )}
+          {view.status === "credential_missing" &&
+            (view.credential === "oauth" || view.credential === "per-user" || view.credential === "entra") &&
+            view.error &&
+            view.error !== `no credential for ${view.upstream}; connect it in switchboard first` && <p className="mt-2 text-sm text-slate-500">{view.error}</p>}
           {view.status === "credential_missing" && (view.credential === "static" || view.credential === "github-app" || view.credential === "managed-identity" || view.credential === null) && (
             <p className="mt-2 text-sm text-slate-500">
               {view.credential === null ? "This upstream has no credential for you. Ask an admin." : view.error ?? "The shared credential of this upstream is not set. Ask an admin."}

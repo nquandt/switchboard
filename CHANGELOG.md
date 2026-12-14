@@ -27,6 +27,12 @@
   source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
   only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
   0.14.1 above 0.14.0.
+- Beta fixes from a local walk: a call that only an ended rule allowed (a higher tier, a tool or arguments of that
+  rule) is denied with `grant_expired` ("your access to <tool> has ended"), not with the refusal of the rules that
+  remain. A stored credential that does not open (sealed with another seal key, such as after a dev restart) is
+  `credential_missing` ("connect it again"); before, the call failed with a JSON-RPC error and no audit record. The
+  explorer says why an upstream shows no tools (all above the tier of the rules) and shows the reason of a connection
+  that must be made again.
 
 ## 0.14.1
 

@@ -4,7 +4,7 @@
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
 import { parseConfig, type Config } from "./config.ts";
-import type { CredentialStore } from "./credentials.ts";
+import { CredentialMissing, type CredentialStore } from "./credentials.ts";
 import { Writer, type DbSource } from "./db.ts";
 import type { Sealer } from "./seal.ts";
 
@@ -127,7 +127,13 @@ export class SqliteCredentialStore implements CredentialStore {
       .query("SELECT sealed, aad FROM credentials WHERE owner = ? AND upstream = ?")
       .get(owner, upstream) as { sealed: Uint8Array; aad: number } | null;
     if (!row) return null;
-    return this.sealer.open(new Uint8Array(row.sealed), this.context(owner, upstream, row.aad));
+    try {
+      return await this.sealer.open(new Uint8Array(row.sealed), this.context(owner, upstream, row.aad));
+    } catch {
+      // Sealed with another key (a new SWITCHBOARD_SEAL_KEY, or a dev run with no key) or changed: a missing
+      // credential that a new connect replaces, not a failure of the call.
+      throw new CredentialMissing(upstream, `the stored connection to ${upstream} cannot be opened; connect it again in switchboard`);
+    }
   }
 
   async put(owner: string, upstream: string, secret: string): Promise<void> {

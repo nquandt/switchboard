@@ -126,7 +126,7 @@ The tool result has \`isError: true\` and \`structuredContent\` \`{ code: "denie
 | Reason | Meaning |
 | --- | --- |
 | \`no_rule\` | No rule opens the upstream for the caller. |
-| \`grant_expired\` | A rule opened the upstream for the caller, but its \`expires\` time is past. |
+| \`grant_expired\` | A rule opened the upstream, the tool, its tier or the arguments for the caller, but its \`expires\` time is past. |
 | \`profile_narrowed\` | The profile leaves out the upstream or caps the tier. |
 | \`tool_not_listed\` | The \`tools\` of the upstream leave out the tool. |
 | \`tool_denied\` | The \`denyTools\` of each rule that opens the upstream leave out the tool. |
