@@ -93,14 +93,16 @@ export function router(options: ServerOptions): (request: Request) => Promise<Re
     const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? url.host;
     return `${proto}://${host}`;
   };
-  const mcpFor = (base: string | null) =>
+  // The base of each request: for the connect link of `credential_missing`, and for the sign-in metadata (direct).
+  const mcpFor = (base: string) =>
     mcpHandler({
       auth: options.auth,
       gateway: options.gateway,
       version: options.version,
-      ...(base ? { resourceMetadataUrl: `${base}${METADATA}` } : {}),
+      appUrl: base,
+      ...(resource ? { resourceMetadataUrl: `${base}${METADATA}` } : {}),
     });
-  const plainMcp = mcpFor(null);
+  const fixedMcp = fixed ? mcpFor(fixed) : null;
   const api =
     options.credentials && options.config
       ? apiHandler({
@@ -169,7 +171,7 @@ export function router(options: ServerOptions): (request: Request) => Promise<Re
       return Response.json(state, { status: state.ready ? 200 : 503 });
     }
     const profile = PROFILE.exec(pathname);
-    if (profile) return (resource ? mcpFor(baseOf(request)) : plainMcp)(request, profile[1] ?? null);
+    if (profile) return (fixedMcp ?? mcpFor(baseOf(request)))(request, profile[1] ?? null);
     if (resource && (pathname === METADATA || pathname.startsWith(`${METADATA}/`))) {
       const base = baseOf(request);
       return Response.json({

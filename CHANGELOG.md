@@ -27,6 +27,11 @@
   source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
   only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
   0.14.1 above 0.14.0.
+- A connect link in `credential_missing`: the tool result has `upstream`, `connectUrl` and `connectBy`, and the
+  message names the page. A person gets their connections page in the web app (`<switchboard>/app/#/connections`);
+  for an agent identity or a service owner, the message says that an admin must connect it, at
+  `<switchboard>/app/#/admin/agents/<owner>`. A credential that is not connected (`static`, `github-app`,
+  `managed-identity`) gets no link. The base is `SWITCHBOARD_PUBLIC_URL`.
 
 ## 0.14.1
 

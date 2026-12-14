@@ -196,6 +196,20 @@ profile leaves out the upstream or caps the tier), `tool_not_listed` (the upstre
 no other caller. The audit record keeps the reason and, for `tool_denied`, the rules in `detail`; a person's history
 shows only the reason.
 
+A `credential_missing` error has `upstream`, and tells where the connection is made, so that the agent can give the
+link to the person (`src/gateway.ts` `connectLink`). The link starts with the public address (`SWITCHBOARD_PUBLIC_URL`;
+in the development mode, the address of the request):
+
+- The owner is the person of the call (`user:<their ID>`) and the credential is `per-user`, `oauth` or `entra`:
+  `connectBy: "user"` and `connectUrl: <switchboard>/app/#/connections`. The message tells the agent to ask the
+  person to connect the upstream there and then call again.
+- The owner is an agent identity or a service owner and the credential is `per-user` or `oauth`: `connectBy: "admin"`
+  and `connectUrl: <switchboard>/app/#/admin/agents/<owner>`. Only an admin can connect it; the message says so.
+- Any other credential (`static`, `github-app`, `managed-identity`, an agent's `entra` token, no entry for the
+  owner): no link. A connection does not fix it; the message keeps its reason.
+
+Sand's relay sends the tool result to the agent as it is: the agent gets the same text and `structuredContent`.
+
 **Toolbox** (`src/toolbox.ts`, as the toolbox of Azure AI Foundry with tool search). `tools/list` does not give every
 tool, because many upstreams fill the context of the model. It gives:
 
