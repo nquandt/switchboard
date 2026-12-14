@@ -27,6 +27,10 @@
   source files; mcp-credentials.md: no read-only header in the GitHub preset, stdio servers behind the MCP adapter,
   only an admin sets an agent identity's credential; design.md: the database has no receipts. The CHANGELOG lists
   0.14.1 above 0.14.0.
+- Kill switch of an upstream: `DELETE /api/admin/upstreams/<name>/connections` and the admin button "Delete all
+  connections" delete the stored connection of every owner for one upstream, and the connects that started and did not
+  come back. The audit record `admin.credential.delete_all` has the upstream and the count, never a value. Switchboard
+  does not revoke the tokens at the upstream. A token refresh that runs at that time no longer stores its tokens.
 
 ## 0.14.1
 

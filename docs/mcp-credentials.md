@@ -358,6 +358,7 @@ client ID in the database. The explicit fields stay for servers without discover
 | The agent identity's token for an `entra` upstream | the caller that holds the identity (sand's relay) | `x-switchboard-upstream-token` |
 | GitHub App key | an admin (`Switchboard.Admin`) | `KeyStore`, through `/api/admin/keys` (the `.pem` is imported into switchboard's Key Vault); `keyUrl` |
 | Admin-managed secret | an admin (`Switchboard.Admin`) | `SecretStore`, through `/api/admin/secrets`; values are never returned |
+| Delete the connections of every owner for one upstream (the kill switch) | an admin (`Switchboard.Admin`) | admin area ("Delete all connections" on the upstream), `DELETE /api/admin/upstreams/<name>/connections`. Switchboard does not revoke the tokens at the upstream: do that at the upstream too |
 
 ## 6. What changes in the code
 
