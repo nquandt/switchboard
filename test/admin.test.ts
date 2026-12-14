@@ -76,7 +76,7 @@ async function setup(keys?: KeyStore) {
     const text = await response.text();
     return { status: response.status, body: (text ? JSON.parse(text) : null) as Record<string, any> };
   };
-  return { upstream, gateway, configs, credentials, secrets, audit, call };
+  return { upstream, gateway, configs, credentials, secrets, audit, oauth, call };
 }
 
 describe("admin API", () => {
@@ -348,6 +348,51 @@ describe("admin API", () => {
       }),
     ]);
     expect(JSON.stringify(entries.body)).not.toContain(new URL(started.body.url).searchParams.get("state")!);
+  });
+
+  test("the kill switch deletes every connection of one upstream, with an audit record of the count", async () => {
+    const { call, credentials, audit, gateway, oauth } = await setup();
+    await credentials.put("user:user-1", "gh", "token-a");
+    await credentials.put("user:user-2", "gh", "token-b");
+    await credentials.put("agent:release-bot", "gh", "token-c");
+    await credentials.put("user:user-1", "other", "token-d");
+    // switchboard's own OAuth client registration for the upstream stays.
+    await credentials.put(REGISTRATION_OWNER, "gh", "registration");
+    // A connect that started before the kill switch cannot finish after it.
+    const current = await call("GET", "/api/admin/config", admin);
+    const upstream = current.body.config.upstreams[0];
+    const sign = { owners: ["agent:*"], kind: "oauth", authorizationUrl: "https://login.example.com/authorize", tokenUrl: "https://login.example.com/token", clientId: "client-1" };
+    expect((await call("PUT", "/api/admin/upstreams/gh", admin, { upstream: { ...upstream, credentials: [upstream.credentials[0], sign] } })).status).toBe(200);
+    const started = await call("POST", "/api/admin/owners/agent:release-bot/connections/gh/connect", admin, {});
+    const state = new URL(started.body.url).searchParams.get("state")!;
+
+    expect((await call("DELETE", "/api/admin/upstreams/gh/connections", person)).status).toBe(403);
+    expect(await credentials.get("user:user-1", "gh")).toBe("token-a");
+    const killed = await call("DELETE", "/api/admin/upstreams/gh/connections", admin);
+    expect(killed).toEqual({ status: 200, body: { upstream: "gh", deleted: 3 } });
+    for (const owner of ["user:user-1", "user:user-2", "agent:release-bot"]) expect(await credentials.get(owner, "gh")).toBeNull();
+    expect(await credentials.get("user:user-1", "other")).toBe("token-d");
+    expect(await credentials.get(REGISTRATION_OWNER, "gh")).toBe("registration");
+    await expect(oauth.finish(state, "code", null, () => gateway.config.upstreams[0])).rejects.toThrow("not valid or has expired");
+    // The next call has no credential.
+    const result = await gateway.callTool({ owner: "user:user-1", userId: "user-1", interface: "direct", attributes: { interface: "direct", owner: "user:user-1" }, profile: null, requestId: null }, "gh__search", {});
+    expect(result.structuredContent).toMatchObject({ code: "credential_missing" });
+
+    // Again: nothing left. A name that is no longer in the configuration is allowed (connections that stayed).
+    expect((await call("DELETE", "/api/admin/upstreams/gh/connections", admin)).body).toEqual({ upstream: "gh", deleted: 0 });
+    expect((await call("DELETE", "/api/admin/upstreams/other/connections", admin)).body).toEqual({ upstream: "other", deleted: 1 });
+    expect((await call("DELETE", "/api/admin/upstreams/Not_A_Name/connections", admin)).status).toBe(400);
+    expect((await call("POST", "/api/admin/upstreams/gh/connections", admin)).status).toBe(405);
+
+    await audit.flush();
+    const entries = await call("GET", "/api/admin/audit?upstream=credentials", admin);
+    const kills = entries.body.calls.filter((record: { event: string }) => record.event === "admin.credential.delete_all");
+    expect(kills).toEqual([
+      expect.objectContaining({ owner: "user:admin-1", userId: "admin-1", tool: "other", attributes: { upstream: "other", count: "1" }, outcome: "ok" }),
+      expect.objectContaining({ tool: "gh", attributes: { upstream: "gh", count: "0" } }),
+      expect.objectContaining({ tool: "gh", attributes: { upstream: "gh", count: "3" } }),
+    ]);
+    for (const value of ["token-a", "token-b", "token-c", "token-d"]) expect(JSON.stringify(entries.body)).not.toContain(value);
   });
 
   test("a configuration change is audited with the admin, the new version and the version it was based on", async () => {

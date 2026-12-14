@@ -4,6 +4,7 @@ import { Authenticators, DevAuth, sandCaller, AuthError } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
 import { fileSource } from "../src/db.ts";
 import { Gateway } from "../src/gateway.ts";
+import { CredentialMissing } from "../src/credentials.ts";
 import { TokenBroker } from "../src/tokens.ts";
 import { OAuthDiscovery, REGISTRATION_OWNER } from "../src/discovery.ts";
 import { OAuthFlows, oauthClients } from "../src/oauth.ts";
@@ -279,6 +280,7 @@ describe("OAuth connect", () => {
       },
       put: (owner: string, upstream: string, secret: string) => credentials.put(owner, upstream, secret),
       delete: (owner: string, upstream: string) => credentials.delete(owner, upstream),
+      update: (owner: string, upstream: string, secret: string) => credentials.update(owner, upstream, secret),
     };
     const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials: gated, env: { GH_CLIENT_SECRET: "shh" }, now: () => start });
     const upstream = gateway.config.upstreams[0]!;
@@ -288,6 +290,28 @@ describe("OAuth connect", () => {
     firstDone();
     expect(await second).toBe("access-1");
     expect(auth.requests.filter((request) => request.grant_type === "refresh_token")).toHaveLength(1);
+  });
+
+  test("a refresh that runs while the kill switch deletes the connection does not store its tokens", async () => {
+    const { credentials, gateway } = await setup();
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    await credentials.put("user:u", "gh", JSON.stringify({ accessToken: "old", refreshToken: "refresh-1", expiresAt: start + 30_000, scope: null }));
+    let asked!: () => void;
+    const tokenAsked = new Promise<void>((resolve) => (asked = resolve));
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const fetch = async () => {
+      asked();
+      await answered;
+      return Response.json({ access_token: "new", refresh_token: "refresh-2", expires_in: 3600 });
+    };
+    const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials, env: { GH_CLIENT_SECRET: "shh" }, fetch, now: () => start });
+    const token = oauth.accessToken("user:u", gateway.config.upstreams[0]!);
+    await tokenAsked;
+    expect(await credentials.deleteUpstream("gh")).toEqual(["user:u"]);
+    answer();
+    await expect(token).rejects.toBeInstanceOf(CredentialMissing);
+    expect(await credentials.get("user:u", "gh")).toBeNull();
   });
 
   test("an OAuth upstream takes no secret, and a per-user one has no connect", async () => {

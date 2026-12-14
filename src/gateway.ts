@@ -3,12 +3,12 @@
  * its upstream with the credential of the person. A tool is `<upstream>__<tool>`.
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
-import type { Caller } from "./auth.ts";
-import { CALLER_HEADERS, callerFactsOf, tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
+import { userOwner, type Caller } from "./auth.ts";
+import { CALLER_HEADERS, callerFactsOf, credentialFor, tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
 import { matchesAny } from "./pattern.ts";
 import type { KnownTool } from "./lint.ts";
 import { CredentialMissing, credentialHeaders, type AccessTokens, type CredentialStore } from "./credentials.ts";
-import { argumentDenial, DENIED_HINT, denyingRules, explainGrants, toolLimits, type ToolLimit, toolAllowed, toolDenial, toolGrant, toolTier, upstreamDenial, type Denial, type GrantReason } from "./policy.ts";
+import { argumentDenial, DENIED_HINT, denyingRules, explainGrants, toolLimits, type ToolLimit, toolAllowed, toolDenial, toolExpiredDenial, toolGrant, toolTier, upstreamDenial, type Denial, type GrantReason } from "./policy.ts";
 import { UpstreamClient, UpstreamError, type Fetch, type Route, type ToolResult, type UpstreamTool } from "./upstream.ts";
 import type { Hosts } from "./hosts.ts";
 import type { SecretStore } from "./secrets.ts";
@@ -180,7 +180,11 @@ export class Gateway {
     );
   }
 
-  async callTool(caller: Caller, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  /**
+   * Call a tool for the caller. `appUrl` is the public address of switchboard (no `/` at the end): with it, a
+   * `credential_missing` result gives the page of the web app where the upstream is connected (connectLink).
+   */
+  async callTool(caller: Caller, name: string, args: Record<string, unknown>, options: { appUrl?: string } = {}): Promise<ToolResult> {
     const started = this.now();
     const split = name.indexOf(SEPARATOR);
     const upstreamName = split > 0 ? name.slice(0, split) : "";
@@ -227,7 +231,7 @@ export class Gateway {
     try {
       tools = await this.upstreamTools(caller, upstream.config, upstream.client);
     } catch (error) {
-      return this.failure(error, record);
+      return this.failure(error, record, caller, upstream.config, options.appUrl);
     }
     const tool = tools.find((candidate) => candidate.name === toolName);
     if (!tool) {
@@ -235,7 +239,7 @@ export class Gateway {
       return toolError("unknown_tool", `no tool ${name}`);
     }
     const tier = toolTier(upstream.config, tool.name, tool.annotations);
-    const denial = toolDenial(upstream.config, tool.name, name, tier, reason) ?? argumentDenial(reason, name, tier, args);
+    const denial = this.denial(caller, upstream.config, tool.name, name, tier, reason, args);
     if (denial) return deny(denial, tier);
     try {
       const headers = await credentialHeaders(upstream.config, caller, this.options.credentials, this.options.env, this.options.tokens, this.options.secrets);
@@ -243,7 +247,7 @@ export class Gateway {
       record(result.isError ? "tool_error" : "ok", tier);
       return result;
     } catch (error) {
-      return this.failure(error, (outcome) => record(outcome, tier));
+      return this.failure(error, (outcome) => record(outcome, tier), caller, upstream.config, options.appUrl);
     }
   }
 
@@ -276,7 +280,7 @@ export class Gateway {
       }
     }
     if (tier === null) return { decision: "error", tier: null, message: "the tools of this caller are not listed: give the tier of the tool" };
-    const denial = toolDenial(upstream.config, toolName, name, tier, reason) ?? argumentDenial(reason, name, tier, args);
+    const denial = this.denial(caller, upstream.config, toolName, name, tier, reason, args);
     if (denial) return denied(denial, tier);
     const rules = reason.parts.filter((part) => !matchesAny(part.denyTools, name) && tierRank(tier) <= tierRank(part.tier)).map((part) => part.rule);
     return { decision: "allowed", tier, message: `Allowed: ${name} (${tier}) with these arguments.`, rules };
@@ -305,6 +309,18 @@ export class Gateway {
     return { tools, errors };
   }
 
+  /**
+   * Why the policy refuses this call, or null. When a rule that has ended would allow it (a higher tier, a tool or
+   * arguments that only that rule opened), the reason is `grant_expired`, not the refusal of the rules that remain.
+   */
+  private denial(caller: Caller, upstream: UpstreamConfig, tool: string, qualified: string, tier: Tier, reason: GrantReason, args: Record<string, unknown>): Denial | null {
+    const denial = toolDenial(upstream, tool, qualified, tier, reason) ?? argumentDenial(reason, qualified, tier, args);
+    if (!denial || denial.reason === "tool_not_listed") return denial;
+    const before = explainGrants(this.current, caller.attributes, caller.profile, null).get(upstream.name);
+    if (before && !(toolDenial(upstream, tool, qualified, tier, before) ?? argumentDenial(before, qualified, tier, args))) return toolExpiredDenial(qualified);
+    return denial;
+  }
+
   /** Drop the cached tools and the upstream session of this owner, after their credential for the upstream changed. */
   async forget(owner: string, upstream: string): Promise<void> {
     const key = `${upstream}\u0000${owner}`;
@@ -320,10 +336,24 @@ export class Gateway {
     return [...this.upstreams.values()].map((upstream) => upstream.config);
   }
 
-  private failure(error: unknown, record: (outcome: AuditRecord["outcome"], tier: Tier | null) => void): ToolResult {
+  private failure(
+    error: unknown,
+    record: (outcome: AuditRecord["outcome"], tier: Tier | null) => void,
+    caller: Caller,
+    upstream: UpstreamConfig,
+    appUrl: string | undefined,
+  ): ToolResult {
     if (error instanceof CredentialMissing) {
       record("credential_missing", null);
-      return toolError("credential_missing", error.message);
+      const link = appUrl ? connectLink(upstream, caller, appUrl) : null;
+      if (!link) return toolError("credential_missing", error.message, { upstream: upstream.name });
+      // The default message says "connect it in switchboard first": the link replaces it. A message with a reason stays.
+      const reason = error.message === new CredentialMissing(upstream.name).message ? "" : `${error.message} `;
+      const text =
+        link.connectBy === "user"
+          ? `${reason}No connection to ${upstream.name} for this person. Ask the person to connect ${upstream.name} at ${link.connectUrl}, then call again.`
+          : `${reason}No connection to ${upstream.name} for ${caller.owner}. Only an admin of switchboard can connect it, at ${link.connectUrl}.`;
+      return toolError("credential_missing", text, { upstream: upstream.name, ...link });
     }
     if (error instanceof UpstreamError) {
       record("upstream_error", null);
@@ -399,6 +429,27 @@ export class Gateway {
     this.listing.set(key, work);
     return work;
   }
+}
+
+/**
+ * Where the owner's connection of an upstream is made, for a `credential_missing` result: the person's own connections
+ * page when the owner is the person of the call (`user:<userId>`), else the admin page of the owner (an agent identity
+ * or a service owner: only an admin connects it). Null when the credential of the upstream for this owner is not one
+ * that is connected (`static`, `github-app`, `managed-identity`, no entry), or for an agent's `entra` token (its runtime
+ * sends it, `x-switchboard-upstream-token`).
+ */
+export function connectLink(upstream: UpstreamConfig, caller: Caller, appUrl: string): { connectUrl: string; connectBy: "user" | "admin" } | null {
+  const entry = credentialFor(upstream, caller.owner);
+  if (!entry) return null;
+  const base = appUrl.replace(/\/$/, "");
+  const person = caller.userId !== null && caller.owner === userOwner(caller.userId);
+  if (person && (entry.kind === "per-user" || entry.kind === "oauth" || entry.kind === "entra")) {
+    return { connectUrl: `${base}/app/#/connections`, connectBy: "user" };
+  }
+  if (!person && (entry.kind === "per-user" || entry.kind === "oauth")) {
+    return { connectUrl: `${base}/app/#/admin/agents/${encodeURIComponent(caller.owner)}`, connectBy: "admin" };
+  }
+  return null;
 }
 
 export function toolError(code: string, message: string, details: Record<string, unknown> = {}): ToolResult {

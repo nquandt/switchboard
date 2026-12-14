@@ -299,6 +299,7 @@ function UpstreamsSection({ state }: { state: Admin }) {
   const [testOwner, setTestOwner] = useState("");
   const [storedInputs, setStoredInputs] = useState<Record<string, StoredInput>>({});
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
 
   const test = async (name: string) => {
     setTests({ ...tests, [name]: "Testing…" });
@@ -307,6 +308,23 @@ function UpstreamsSection({ state }: { state: Admin }) {
       setTests((all) => ({ ...all, [name]: result }));
     } catch (e) {
       setTests((all) => ({ ...all, [name]: errorOf(e) }));
+    }
+  };
+  const disconnectAll = async (name: string) => {
+    if (
+      !confirm(
+        `Delete the stored connection of every owner (people, agent identities, services) for ${name}? Each owner must connect again. ` +
+          "Switchboard does not revoke the tokens at the upstream: revoke them there too.",
+      )
+    )
+      return;
+    setError(null);
+    setDone(null);
+    try {
+      const { deleted } = await admin.disconnectAll(name);
+      setDone(`${name}: deleted ${deleted} connection${deleted === 1 ? "" : "s"}.`);
+    } catch (e) {
+      setError(errorOf(e));
     }
   };
   const remove = async (name: string) => {
@@ -336,6 +354,7 @@ function UpstreamsSection({ state }: { state: Admin }) {
         </label>
       </div>
       {error && <ErrorNote>{error}</ErrorNote>}
+      {done && <p className="text-sm text-emerald-700 dark:text-emerald-300">{done}</p>}
       {adding && <AddUpstream state={state} preset={adding} onDone={() => setAdding(null)} />}
       {config!.upstreams.length === 0 && <Empty>No upstreams yet.</Empty>}
       {config!.upstreams.map((upstream) => {
@@ -351,6 +370,9 @@ function UpstreamsSection({ state }: { state: Admin }) {
               <span className="ml-auto" />
               <Button onClick={() => void test(upstream.name)}>Test</Button>
               <Button onClick={() => { setEditing(editing === upstream.name ? null : upstream.name); setStoredInputs({}); }}>Edit</Button>
+              <Button kind="danger" onClick={() => void disconnectAll(upstream.name)}>
+                Delete all connections
+              </Button>
               <Button kind="danger" onClick={() => void remove(upstream.name)}>
                 Remove
               </Button>

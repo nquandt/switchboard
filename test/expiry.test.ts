@@ -62,8 +62,14 @@ describe("grants with an expiry", () => {
     expect((await gateway.listTools(caller())).map((tool) => tool.name)).toEqual(["gh__search", "gh__comment"]);
     at(endMs + 1);
     expect((await gateway.listTools(caller())).map((tool) => tool.name)).toEqual(["gh__search"]);
+    // The tool that only the ended rule allowed: grant_expired, not the refusal of the rule that remains.
     const result = await gateway.callTool(caller(), "gh__comment", {});
-    expect((result.structuredContent as { reason: string }).reason).toBe("tier_too_high");
+    expect(result.structuredContent).toMatchObject({ code: "denied", reason: "grant_expired" });
+    expect((result.structuredContent as { message: string }).message).toContain("your access to gh__comment has ended");
+    expect(await gateway.checkCall(caller(), "gh__comment", {}, { tier: "write", listTools: false })).toMatchObject({ decision: "denied", reason: "grant_expired" });
+    // A tool that no rule ever allowed keeps its own reason.
+    const never = await gateway.callTool(caller(), "gh__delete_repo", {});
+    expect((never.structuredContent as { reason: string }).reason).toBe("tier_too_high");
   });
 
   test("a caller that no rule matched gets no_rule, also after the end of another caller's rule", async () => {

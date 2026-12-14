@@ -4,7 +4,7 @@
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
 import { parseConfig, type Config } from "./config.ts";
-import type { CredentialStore } from "./credentials.ts";
+import { CredentialMissing, type CredentialStore } from "./credentials.ts";
 import { Writer, type DbSource } from "./db.ts";
 import type { Sealer } from "./seal.ts";
 
@@ -127,7 +127,13 @@ export class SqliteCredentialStore implements CredentialStore {
       .query("SELECT sealed, aad FROM credentials WHERE owner = ? AND upstream = ?")
       .get(owner, upstream) as { sealed: Uint8Array; aad: number } | null;
     if (!row) return null;
-    return this.sealer.open(new Uint8Array(row.sealed), this.context(owner, upstream, row.aad));
+    try {
+      return await this.sealer.open(new Uint8Array(row.sealed), this.context(owner, upstream, row.aad));
+    } catch {
+      // Sealed with another key (a new SWITCHBOARD_SEAL_KEY, or a dev run with no key) or changed: a missing
+      // credential that a new connect replaces, not a failure of the call.
+      throw new CredentialMissing(upstream, `the stored connection to ${upstream} cannot be opened; connect it again in switchboard`);
+    }
   }
 
   async put(owner: string, upstream: string, secret: string): Promise<void> {
@@ -145,6 +151,30 @@ export class SqliteCredentialStore implements CredentialStore {
 
   async delete(owner: string, upstream: string): Promise<void> {
     await this.writer.run((db) => db.query("DELETE FROM credentials WHERE owner = ? AND upstream = ?").run(owner, upstream));
+  }
+
+  /** Replace the secret of a row that is still there; false when it is gone (deleted while a refresh ran). */
+  async update(owner: string, upstream: string, secret: string): Promise<boolean> {
+    const sealed = await this.sealer.seal(secret, this.context(owner, upstream, 2));
+    const at = this.now().toISOString();
+    const result = await this.writer.run((db) =>
+      db.query("UPDATE credentials SET sealed = ?, aad = 2, updated_at = ? WHERE owner = ? AND upstream = ?").run(sealed, at, owner, upstream),
+    );
+    return result.changes > 0;
+  }
+
+  /**
+   * Delete the stored connection of every owner for one upstream (the kill switch of the admin API). The OAuth client
+   * registration of switchboard itself (owner `client:*`, discovery.ts) stays. Returns the owners whose row was deleted.
+   */
+  async deleteUpstream(upstream: string): Promise<string[]> {
+    return this.writer.run((db) => {
+      const owners = (db.query("SELECT owner FROM credentials WHERE upstream = ? AND owner NOT LIKE 'client:%' ORDER BY owner").all(upstream) as { owner: string }[]).map(
+        (row) => row.owner,
+      );
+      db.query("DELETE FROM credentials WHERE upstream = ? AND owner NOT LIKE 'client:%'").run(upstream);
+      return owners;
+    });
   }
 
   /** The upstreams this owner has a credential for, with the time of the last change. Never the secret. */

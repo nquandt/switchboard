@@ -133,7 +133,7 @@ export function apiHandler(options: ApiOptions): (request: Request, path: string
         const body = await readBody(request, CallBody);
         if (body instanceof Response) return body;
         if (body.profile && !(body.profile in options.gateway.config.profiles)) return json({ error: `no profile ${body.profile}` }, 404);
-        return json(await options.gateway.callTool(withProfile(body.profile), body.name, body.arguments));
+        return json(await options.gateway.callTool(withProfile(body.profile), body.name, body.arguments, { appUrl: options.baseOf(request) }));
       }
       return notFound();
     }

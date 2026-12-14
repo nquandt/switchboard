@@ -270,6 +270,11 @@ export class OAuthFlows {
     return { owner: row.owner, upstream: upstream.name, returnTo: row.return_to };
   }
 
+  /** Drop the connects of this upstream that have started and not come back (the kill switch). Returns how many. */
+  async dropPending(upstream: string): Promise<number> {
+    return this.writer.run((db) => db.query("DELETE FROM oauth_states WHERE upstream = ?").run(upstream).changes);
+  }
+
   /** The access token of the owner's connection, refreshed when it ends within a minute. */
   async accessToken(owner: string, upstream: UpstreamConfig): Promise<string> {
     const stored = await this.options.credentials.get(owner, upstream.name);
@@ -317,7 +322,9 @@ export class OAuthFlows {
       }
       // An upstream that does not rotate refresh tokens sends none: keep the one we have.
       const kept = { ...tokens, refreshToken: tokens.refreshToken ?? refreshToken };
-      await this.options.credentials.put(owner, upstream.name, JSON.stringify(kept));
+      // Only over the row that is still there: an admin may have deleted every connection of the upstream (the kill
+      // switch) while the refresh ran. Then the new tokens are dropped and the owner connects again.
+      if (!(await this.options.credentials.update(owner, upstream.name, JSON.stringify(kept)))) throw new CredentialMissing(upstream.name);
       return kept;
     })();
     this.refreshing.set(key, work);
