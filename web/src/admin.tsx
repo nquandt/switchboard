@@ -383,6 +383,11 @@ function UpstreamsSection({ state }: { state: Admin }) {
                   <span className="mono">{entry.owners.join(", ")}</span>: {entry.kind}
                 </li>
               ))}
+              {upstream.callerHeaders && (
+                <li title="The upstream gets these caller facts as x-switchboard-* headers. It must trust them only from switchboard.">
+                  caller headers: {upstream.callerHeaders === true ? "owner, user, interface, profile" : upstream.callerHeaders.join(", ")}
+                </li>
+              )}
             </ul>
             {editing === upstream.name && (
               <div className="mt-3 space-y-3">

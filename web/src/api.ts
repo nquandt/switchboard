@@ -244,6 +244,8 @@ export interface UpstreamConfig {
   tools?: string[];
   tiers: Record<string, Tier>;
   timeoutMs: number;
+  /** Send the caller facts as x-switchboard-* headers: true (all) or the named facts. */
+  callerHeaders?: boolean | ("owner" | "user" | "interface" | "profile")[];
 }
 
 export interface Config {

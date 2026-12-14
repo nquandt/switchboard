@@ -1,7 +1,7 @@
 /**
  * An upstream MCP server for the tests, built with the official SDK (stateful Streamable HTTP), so the gateway is
- * tested against the same protocol code that real servers use. It records the method and authorization header of
- * each JSON-RPC message.
+ * tested against the same protocol code that real servers use. It records the method, the authorization header and
+ * the `x-switchboard-*` headers of each JSON-RPC message.
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -9,7 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@model
 
 export interface FakeUpstream {
   url: string;
-  calls: { method: string; authorization: string | null; sessionId: string | null; params: unknown }[];
+  calls: { method: string; authorization: string | null; sessionId: string | null; params: unknown; switchboard: Record<string, string> }[];
   /** Forget every session, as an upstream that restarted. */
   dropSessions(): void;
   stop(): void;
@@ -48,7 +48,11 @@ export function fakeUpstream(options: { sse?: boolean } = {}): FakeUpstream {
       if (request.method !== "POST") return new Response(null, { status: 405 });
       const body = (await request.json()) as { method?: string; params?: unknown };
       const sessionId = request.headers.get("mcp-session-id");
-      calls.push({ method: body.method ?? "", authorization: request.headers.get("authorization"), sessionId, params: body.params });
+      const switchboard: Record<string, string> = {};
+      request.headers.forEach((value, name) => {
+        if (name.toLowerCase().startsWith("x-switchboard-")) switchboard[name.toLowerCase()] = value;
+      });
+      calls.push({ method: body.method ?? "", authorization: request.headers.get("authorization"), sessionId, params: body.params, switchboard });
       let transport = sessionId ? transports.get(sessionId) : undefined;
       if (!transport) {
         if (sessionId) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Session not found" } }, { status: 404 });

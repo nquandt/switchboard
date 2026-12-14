@@ -89,7 +89,7 @@ only what the policy gives that person.
 
 Orchestra becomes an upstream of switchboard. Its tools show up as `orchestra__*` next to GitHub and others, and a
 sandbox needs one MCP server instead of two. Switchboard then passes the caller facts on to Orchestra with its own
-token and `x-switchboard-*` headers, the same pattern as Sand's relay.
+token and `x-switchboard-*` headers (`callerHeaders` on the upstream), the same pattern as Sand's relay.
 
 Orchestra does not call switchboard. Its lead sessions are Sand sessions, so they come through Sand's relay like any
 other agent. There is no `service:` owner kind and no third adapter (platform `docs/adr/0005-one-bot-for-each-team.md`).
@@ -230,7 +230,10 @@ also through `call_tool`, has the same rules and audit. Tiers in the toolbox com
 Toward the upstream, switchboard is the SDK's `Client` with the Streamable HTTP client transport. It accepts JSON or
 SSE answers, keeps one connected client (one MCP session) for each person and upstream, opens a new one when the
 person's credential changes, and opens a new one once when the upstream drops the session. The tool list of
-each person and upstream is cached for 60 seconds. A listing waits at most 10 s for one upstream: a slower upstream is
+each person and upstream is cached for 60 seconds. An upstream with `callerHeaders` gets the caller facts as
+`x-switchboard-*` headers (the owner, the person, the interface, the profile), with one session and one cached tool
+list for each owner and set of facts ([mcp-credentials.md](mcp-credentials.md), "Caller facts"). The upstream must
+trust these headers only from switchboard. A listing waits at most 10 s for one upstream: a slower upstream is
 left out of that answer (and logged), and its listing goes on and fills the cache. An upstream with an MCP host keeps
 its last tool list in the database and answers tools/list from it at once, while the caller's host resumes in the
 background ([mcp-hosts.md](mcp-hosts.md)).
