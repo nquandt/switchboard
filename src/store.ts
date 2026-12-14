@@ -153,6 +153,30 @@ export class SqliteCredentialStore implements CredentialStore {
     await this.writer.run((db) => db.query("DELETE FROM credentials WHERE owner = ? AND upstream = ?").run(owner, upstream));
   }
 
+  /** Replace the secret of a row that is still there; false when it is gone (deleted while a refresh ran). */
+  async update(owner: string, upstream: string, secret: string): Promise<boolean> {
+    const sealed = await this.sealer.seal(secret, this.context(owner, upstream, 2));
+    const at = this.now().toISOString();
+    const result = await this.writer.run((db) =>
+      db.query("UPDATE credentials SET sealed = ?, aad = 2, updated_at = ? WHERE owner = ? AND upstream = ?").run(sealed, at, owner, upstream),
+    );
+    return result.changes > 0;
+  }
+
+  /**
+   * Delete the stored connection of every owner for one upstream (the kill switch of the admin API). The OAuth client
+   * registration of switchboard itself (owner `client:*`, discovery.ts) stays. Returns the owners whose row was deleted.
+   */
+  async deleteUpstream(upstream: string): Promise<string[]> {
+    return this.writer.run((db) => {
+      const owners = (db.query("SELECT owner FROM credentials WHERE upstream = ? AND owner NOT LIKE 'client:%' ORDER BY owner").all(upstream) as { owner: string }[]).map(
+        (row) => row.owner,
+      );
+      db.query("DELETE FROM credentials WHERE upstream = ? AND owner NOT LIKE 'client:%'").run(upstream);
+      return owners;
+    });
+  }
+
   /** The upstreams this owner has a credential for, with the time of the last change. Never the secret. */
   list(owner: string): { upstream: string; updatedAt: string }[] {
     return (

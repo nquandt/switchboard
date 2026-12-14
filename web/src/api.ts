@@ -359,6 +359,8 @@ export class AdminApi {
     });
   removeUpstream = (name: string, basedOn: number | undefined) =>
     this.api.request<{ config: Config; version: Version }>("DELETE", `/api/admin/upstreams/${enc(name)}${basedOn === undefined ? "" : `?basedOn=${basedOn}`}`);
+  /** The kill switch: delete the stored connection of every owner for this upstream. */
+  disconnectAll = (name: string) => this.api.request<{ upstream: string; deleted: number }>("DELETE", `/api/admin/upstreams/${enc(name)}/connections`);
   test = (name: string, owner: string | null) => this.api.request<TestResult>("POST", `/api/admin/upstreams/${enc(name)}/test`, owner ? { owner } : {});
   secrets = () => this.api.request<SecretCatalog>("GET", "/api/admin/secrets");
   setManagedSecret = (name: string, value: string) => this.api.request<void>("PUT", `/api/admin/secrets/${enc(name)}`, { value });
