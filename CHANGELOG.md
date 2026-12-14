@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bun 1.4.5 (`mise.toml` and the image `oven/bun:1.4.5-slim`).
 - Updates: jose 6.3.1, vite 8.4.2, @vitejs/plugin-react 6.3.1, the tunnel crates (`cargo update`, semver-compatible),
   jdx/mise-action v5.6.1.
 - OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
