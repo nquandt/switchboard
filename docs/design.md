@@ -152,7 +152,7 @@ or wrong before it trades the code. Then switchboard trades the code for tokens 
 URI comes from `SWITCHBOARD_PUBLIC_URL`, never from the request's headers; a discovered client (`discover: true`)
 registers again only when its stored redirect URI is not that one. Each call gets the
 access token; one that ends within a minute is refreshed first (one refresh at a time per owner and upstream), and
-A refresh the upstream refuses removes the connection. The configuration names the URLs, the client ID and the scopes.
+a refresh the upstream refuses removes the connection. The configuration names the URLs, the client ID and the scopes.
 A confidential client can name its secret in `SecretStore` with `clientSecretName`, or keep using `clientSecretEnv` for
 an environment variable:
 
@@ -232,7 +232,7 @@ pinned by `bun.lock`; Dependabot proposes upgrades, and CI runs the end-to-end t
   old revision to the new one with a blob lease (copy `@orchestra/handoff`, as Orchestra copied it from Sand). A
   crash loses at most the last sync interval (default 1 s).
 - The SQLite file holds the configuration (upstreams, rules, profiles, tier overrides, with a change log), the
-  per-user credentials, the audit (with a retention period) and the receipts.
+  per-user credentials, the audit (with a retention period), the OAuth connect states and the MCP hosts.
   - Per-user credentials and local managed secrets are encrypted in SQLite with AES-256-GCM. The key (`SWITCHBOARD_SEAL_KEY`)
     is not in the database; in Azure it is a Key Vault secret reference of the container app.
   - Switchboard always has its own Key Vault. It holds the seal key, the static
