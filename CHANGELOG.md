@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updates: jose 6.3.1, vite 8.4.2, @vitejs/plugin-react 6.3.1, the tunnel crates (`cargo update`, semver-compatible),
+  jdx/mise-action v5.6.1.
 - OAuth connections: two calls that use an access token near its end send one refresh, also when the second call
   read the old tokens while the first refresh ran. Before, the second call could refresh again with the old refresh
   token; an upstream that rotates refresh tokens then refused it, and the connection was removed.
