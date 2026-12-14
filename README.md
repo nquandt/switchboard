@@ -25,7 +25,7 @@ none of them. See [docs/design.md](docs/design.md).
 | Explorer web app at `/app/`: your tools and why, try a tool, connect accounts, your history, harness setup | Done |
 | Audit in SQLite and as JSON lines | Done |
 | Image and Azure deploy (scale to zero, Litestream, writer handoff, Key Vault) | Done, see [docs/deploy.md](docs/deploy.md) |
-| Bicep module and releases (`switchboard:v<version>` and the module in switchboard's own registry, built by GitHub Actions) | Done |
+| Bicep module and releases (`switchboard:v<version>` and the module in GitHub Container Registry, built by GitHub Actions) | Done |
 | Credentials by owner (`credentials` with owner patterns); `entra` (on-behalf-of, connect, or the agent identity's own token), `github-app` and `managed-identity` | Done, see [docs/mcp-credentials.md](docs/mcp-credentials.md) |
 | Agent identities: their own app token on the direct interface (`Switchboard.Agent`), read-mostly rules (`denyTools`) | Done |
 | OAuth discovery and client registration (the MCP authorization spec) | Done |
@@ -66,7 +66,6 @@ src/vendor/         platform-status.ts, copied from nquandt/platform dashboard/s
 scripts/deploy.ts   The deploy to Azure Container Apps
 scripts/preset-docs.ts  Writes docs/presets/ from presets/
 scripts/rules-doc.ts    Writes docs/rules.md from the schema of the rules
-scripts/registry-cleanup.ts  Keeps the registry in its storage (run by the release before the deploy)
 scripts/sandbox-disk.sh     Makes the disk image of MCP hosts (docs/mcp-hosts.md)
 presets/            The preset data (GitHub, Azure DevOps, Atlassian)
 images/             The sidecar and MCP host images (azure-devops-mcp, azure-devops-mcp-host, mcp-tunnel)
