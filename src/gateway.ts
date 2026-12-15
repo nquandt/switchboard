@@ -392,7 +392,7 @@ export class Gateway {
     const cached = this.toolCache.get(key);
     if (cached && this.now() - cached.at < TOOL_CACHE_MS) return cached.tools;
     const headers = await credentialHeaders(config, caller, this.options.credentials, this.options.env, this.options.tokens, this.options.secrets);
-    const stored = config.host ? this.options.hosts?.storedTools(config) : null;
+    const stored = config.host ? await this.options.hosts?.storedTools(config) : null;
     if (stored) {
       this.toolCache.set(key, { at: this.now(), tools: stored });
       this.fetchTools(key, caller.owner, config, client, headers, facts).catch((error: unknown) =>

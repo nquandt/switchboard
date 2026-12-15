@@ -3,12 +3,13 @@ import { MemoryAuditSink } from "../src/audit.ts";
 import { Authenticators, DevAuth } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
 import { CredentialMissing } from "../src/credentials.ts";
-import { fileSource } from "../src/db.ts";
+import { SqliteDb } from "../src/db.ts";
 import { Gateway } from "../src/gateway.ts";
 import { Sealer } from "../src/seal.ts";
 import { router } from "../src/server.ts";
 import { ConfigStore, SqliteAuditSink, SqliteCredentialStore } from "../src/store.ts";
 import { fakeUpstream } from "./fake-upstream.ts";
+import { openTestDb } from "./test-db.ts";
 
 describe("Sealer", () => {
   test("opens what it sealed, only with the same key and context", async () => {
@@ -24,36 +25,34 @@ describe("Sealer", () => {
 
 describe("SQLite stores", () => {
   test("the configuration is seeded once, then each save is a new version", async () => {
-    const source = fileSource(":memory:");
-    const db = source.read();
-    const store = new ConfigStore(source);
-    expect(store.current()).toBeNull();
+    const db = openTestDb();
+    const store = new ConfigStore(db);
+    expect(await store.current()).toBeNull();
     const seeded = await store.currentOrSeed(() => parseConfig({ upstreams: [{ name: "a", url: "https://a.test/mcp" }] }));
     expect(seeded.upstreams.map((u) => u.name)).toEqual(["a"]);
     expect((await store.currentOrSeed(() => parseConfig({}))).upstreams).toHaveLength(1);
     await store.save({ upstreams: [] }, "admin");
-    expect(store.current()!.upstreams).toEqual([]);
+    expect((await store.current())!.upstreams).toEqual([]);
     await expect(store.save({ rules: [{ upstreams: ["x"] }] }, "admin")).rejects.toThrow();
-    expect((db.query("SELECT count(*) AS n FROM config_versions").get() as { n: number }).n).toBe(2);
+    expect((await db.get<{ n: number }>("SELECT count(*) AS n FROM config_versions"))!.n).toBe(2);
   });
 
   test("credentials are sealed at rest and bound to their row", async () => {
-    const source = fileSource(":memory:");
-    const db = source.read();
-    const store = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const db = openTestDb();
+    const store = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
     await store.put("user:1", "gh", "ghp_one");
     expect(await store.get("user:1", "gh")).toBe("ghp_one");
     expect(await store.get("user:2", "gh")).toBeNull();
-    const raw = db.query("SELECT sealed FROM credentials").get() as { sealed: Uint8Array };
-    expect(Buffer.from(raw.sealed).toString("latin1")).not.toContain("ghp_one");
+    const raw = (await db.get<{ sealed: Uint8Array | ArrayBuffer }>("SELECT sealed FROM credentials"))!;
+    expect(Buffer.from(new Uint8Array(raw.sealed)).toString("latin1")).not.toContain("ghp_one");
     // A sealed value moved to another owner does not open.
-    db.query("UPDATE credentials SET owner = 'agent:release-bot'").run();
+    await db.run("UPDATE credentials SET owner = 'agent:release-bot'");
     await expect(store.get("agent:release-bot", "gh")).rejects.toThrow(CredentialMissing);
     // A value sealed with another key (a new seal key) is a missing credential, not a failure.
-    const other = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const other = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
     await expect(other.get("agent:release-bot", "gh")).rejects.toThrow("cannot be opened; connect it again");
     await store.put("user:1", "gh", "ghp_two");
-    expect(store.list("user:1").map((row) => row.upstream)).toEqual(["gh"]);
+    expect((await store.list("user:1")).map((row) => row.upstream)).toEqual(["gh"]);
     await store.delete("user:1", "gh");
     expect(await store.get("user:1", "gh")).toBeNull();
   });
@@ -61,9 +60,9 @@ describe("SQLite stores", () => {
   test("a call with a credential sealed with another key gets credential_missing, and a new connect works", async () => {
     const upstream = fakeUpstream();
     try {
-      const source = fileSource(":memory:");
-      await new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey())).put("user:1", "gh", "ghp_one");
-      const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+      const db = openTestDb();
+      await new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey())).put("user:1", "gh", "ghp_one");
+      const credentials = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
       const config = parseConfig({ upstreams: [{ name: "gh", url: upstream.url, credential: { kind: "per-user" } }], rules: [{ upstreams: ["gh"] }] });
       const audit = new MemoryAuditSink();
       const gateway = new Gateway({ config, credentials, audit, log: () => {} });
@@ -91,17 +90,15 @@ describe("SQLite stores", () => {
     const old = await sealer.seal("ghp_old", "credential\u0000user-1\u0000gh");
     db.query("INSERT INTO credentials VALUES ('user-1', 'gh', ?, 'then', 'then')").run(old);
     migrate(db);
-    const source = { read: () => db, write: async () => db, close: () => db.close() };
-    const store = new SqliteCredentialStore(source, sealer);
+    const store = new SqliteCredentialStore(new SqliteDb(() => db, async () => db, () => db.close()), sealer);
     expect(await store.get("user:user-1", "gh")).toBe("ghp_old");
     await store.put("user:user-1", "gh", "ghp_new");
     expect(await store.get("user:user-1", "gh")).toBe("ghp_new");
   });
 
   test("the audit is stored and pruned", async () => {
-    const source = fileSource(":memory:");
-    const db = source.read();
-    const audit = new SqliteAuditSink(source);
+    const db = openTestDb();
+    const audit = new SqliteAuditSink(db);
     const record = {
       event: "tool.call" as const,
       owner: "user:u",
@@ -120,15 +117,14 @@ describe("SQLite stores", () => {
     audit.write({ ...record, at: new Date().toISOString() });
     await audit.flush();
     expect(await audit.prune(90)).toBe(1);
-    expect((db.query("SELECT count(*) AS n FROM audit").get() as { n: number }).n).toBe(1);
+    expect((await db.get<{ n: number }>("SELECT count(*) AS n FROM audit"))!.n).toBe(1);
   });
 });
 
 describe("the connections API", () => {
   async function setup() {
     const upstream = fakeUpstream();
-    const source = fileSource(":memory:");
-    const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const credentials = new SqliteCredentialStore(openTestDb(), await Sealer.fromBase64(Sealer.newKey()));
     const gateway = new Gateway({
       config: parseConfig({
         upstreams: [

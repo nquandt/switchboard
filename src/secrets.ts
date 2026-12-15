@@ -2,7 +2,7 @@
  * Admin-managed secrets. In Azure they are in switchboard's own Key Vault (keyvault.ts); with no vault (a local run)
  * they are sealed in SQLite with the seal key. A value is never returned by list() and never logged.
  */
-import { Writer, type DbSource } from "./db.ts";
+import type { Db } from "./db.ts";
 import { SECRET_NAME_PATTERN } from "./config.ts";
 import type { Sealer } from "./seal.ts";
 import { KeyVault, KeyVaultError, MANAGED_PREFIX, objectName, vaultTime, type KeyVaultOptions } from "./keyvault.ts";
@@ -28,20 +28,15 @@ function checkName(name: string): void {
 }
 
 export class SealedSecretStore implements SecretStore {
-  private readonly writer: Writer;
-
   constructor(
-    private readonly source: DbSource,
+    private readonly db: Db,
     private readonly sealer: Sealer,
     private readonly now: () => Date = () => new Date(),
-    writer?: Writer,
-  ) {
-    this.writer = writer ?? new Writer(source);
-  }
+  ) {}
 
   async get(name: string): Promise<string | null> {
     checkName(name);
-    const row = this.source.read().query("SELECT sealed FROM admin_secrets WHERE name = ?").get(name) as { sealed: Uint8Array } | null;
+    const row = await this.db.get<{ sealed: Uint8Array | ArrayBuffer }>("SELECT sealed FROM admin_secrets WHERE name = ?", name);
     return row ? this.sealer.open(new Uint8Array(row.sealed), `admin-secret\u0000${name}`) : null;
   }
 
@@ -49,24 +44,24 @@ export class SealedSecretStore implements SecretStore {
     checkName(name);
     const sealed = await this.sealer.seal(value, `admin-secret\u0000${name}`);
     const at = this.now().toISOString();
-    await this.writer.run((db) =>
-      db.query(
-        `INSERT INTO admin_secrets (name, sealed, updated_at, updated_by) VALUES (?, ?, ?, ?)
-         ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      ).run(name, sealed, at, by),
+    await this.db.run(
+      `INSERT INTO admin_secrets (name, sealed, updated_at, updated_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      name,
+      sealed,
+      at,
+      by,
     );
   }
 
   async delete(name: string, _by: string): Promise<void> {
     checkName(name);
-    await this.writer.run((db) => db.query("DELETE FROM admin_secrets WHERE name = ?").run(name));
+    await this.db.run("DELETE FROM admin_secrets WHERE name = ?", name);
   }
 
   async list(): Promise<SecretInfo[]> {
-    return this.source.read().query("SELECT name, updated_at FROM admin_secrets ORDER BY name").all().map((row) => {
-      const item = row as { name: string; updated_at: string };
-      return { name: item.name, updatedAt: item.updated_at };
-    });
+    const rows = await this.db.all<{ name: string; updated_at: string }>("SELECT name, updated_at FROM admin_secrets ORDER BY name");
+    return rows.map((item) => ({ name: item.name, updatedAt: item.updated_at }));
   }
 }
 

@@ -20,7 +20,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { credentialFor, type UpstreamConfig } from "./config.ts";
 import { CredentialMissing, type CredentialStore } from "./credentials.ts";
-import { Writer, type DbSource } from "./db.ts";
+import type { Db } from "./db.ts";
 import { DiscoveryError } from "./discovery.ts";
 
 import type { SecretStore } from "./secrets.ts";
@@ -88,8 +88,7 @@ export class OAuthError extends Error {
 }
 
 export interface OAuthOptions {
-  source: DbSource;
-  writer?: Writer;
+  db: Db;
   credentials: CredentialStore;
   env?: Record<string, string | undefined>;
   /** The OAuth clients; default: the `oauth` entries with secrets from `env` or `secrets`. */
@@ -176,7 +175,6 @@ function sameBrowser(browser: string | null, stored: string): boolean {
 }
 
 export class OAuthFlows {
-  private readonly writer: Writer;
   private readonly clients: OAuthClients;
   private readonly fetchImpl: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
@@ -184,7 +182,6 @@ export class OAuthFlows {
   private readonly refreshing = new Map<string, Promise<TokenSet>>();
 
   constructor(private readonly options: OAuthOptions) {
-    this.writer = options.writer ?? new Writer(options.source);
     this.clients = options.clients ?? oauthClients(options.env ?? process.env, undefined, undefined, options.secrets);
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
     this.now = options.now ?? Date.now;
@@ -216,12 +213,14 @@ export class OAuthFlows {
     const browser = random(32);
     const verifier = random(48);
     const expires = new Date(this.now() + STATE_MS).toISOString();
-    await this.writer.run((db) => {
-      db.query("DELETE FROM oauth_states WHERE expires_at < ?").run(new Date(this.now()).toISOString());
-      db.query(
-        "INSERT INTO oauth_states (state, owner, upstream, verifier, redirect_uri, return_to, expires_at, browser_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      ).run(state, owner, upstream.name, verifier, redirectUri, returnTo, expires, sha256(browser).toString("base64url"));
-    });
+    // One batch: the sweep of expired states and the new state, one transaction (one round trip on a remote store).
+    await this.options.db.batch([
+      { sql: "DELETE FROM oauth_states WHERE expires_at < ?", params: [new Date(this.now()).toISOString()] },
+      {
+        sql: "INSERT INTO oauth_states (state, owner, upstream, verifier, redirect_uri, return_to, expires_at, browser_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: [state, owner, upstream.name, verifier, redirectUri, returnTo, expires, sha256(browser).toString("base64url")],
+      },
+    ]);
     const url = new URL(credential.authorizationUrl);
     for (const [key, value] of Object.entries(credential.authorizationParams)) url.searchParams.set(key, value);
     url.searchParams.set("response_type", "code");
@@ -245,13 +244,17 @@ export class OAuthFlows {
     browser: string | null,
     upstreams: (name: string) => UpstreamConfig | undefined,
   ): Promise<{ owner: string; upstream: string; returnTo: string | null }> {
-    const row = await this.writer.run((db) => {
-      const found = db.query("SELECT * FROM oauth_states WHERE state = ?").get(state) as
-        | { owner: string; upstream: string; verifier: string; redirect_uri: string; return_to: string | null; expires_at: string; browser_hash: string }
-        | null;
-      if (found) db.query("DELETE FROM oauth_states WHERE state = ?").run(state);
-      return found;
-    });
+    // Taken once: one statement deletes the state and returns it.
+    const taken = await this.options.db.run<{
+      owner: string;
+      upstream: string;
+      verifier: string;
+      redirect_uri: string;
+      return_to: string | null;
+      expires_at: string;
+      browser_hash: string;
+    }>("DELETE FROM oauth_states WHERE state = ? RETURNING *", state);
+    const row = taken.rows[0] ?? null;
     if (!row || row.expires_at < new Date(this.now()).toISOString()) {
       throw new OAuthError("invalid_state", "this connect link is not valid or has expired; start again");
     }
@@ -272,7 +275,7 @@ export class OAuthFlows {
 
   /** Drop the connects of this upstream that have started and not come back (the kill switch). Returns how many. */
   async dropPending(upstream: string): Promise<number> {
-    return this.writer.run((db) => db.query("DELETE FROM oauth_states WHERE upstream = ?").run(upstream).changes);
+    return (await this.options.db.run("DELETE FROM oauth_states WHERE upstream = ?", upstream)).changes;
   }
 
   /** The access token of the owner's connection, refreshed when it ends within a minute. */

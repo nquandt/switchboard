@@ -69,3 +69,55 @@ export function publicUrlFrom(env: Record<string, string | undefined>, dev: bool
   }
   return url.origin;
 }
+
+/**
+ * The store of the database, from the environment (docs/design.md, "Stack"):
+ *
+ * - `SWITCHBOARD_DB_URL` (http(s)://host/<db>/) with `SWITCHBOARD_DB_TOKEN`: sqliteless over Hrana (db-libsql.ts). No
+ *   file, no Litestream, no lease: the handoff never starts. The token is required outside the development mode; an
+ *   open local server (`SQLITELESS_OPEN=true`) needs none.
+ * - Else the file `SWITCHBOARD_DB` (default switchboard.db), with Litestream and the handoff when
+ *   `SWITCHBOARD_REPLICA_ACCOUNT` is set (the default, unchanged).
+ *
+ * The URL together with a setting of the file store (`SWITCHBOARD_DB` or `SWITCHBOARD_REPLICA_ACCOUNT`) is refused:
+ * the service would not know which data is the right one.
+ */
+export type StoreSettings =
+  | { kind: "sqliteless"; url: string; authToken?: string }
+  | { kind: "file"; path: string; replica: { account: string; container: string; path: string; syncInterval: string } | null };
+
+export function storeFrom(env: Record<string, string | undefined>, dev: boolean): StoreSettings {
+  const url = env.SWITCHBOARD_DB_URL?.trim();
+  if (url) {
+    const file = ["SWITCHBOARD_DB", "SWITCHBOARD_REPLICA_ACCOUNT"].filter((name) => env[name]);
+    if (file.length > 0) {
+      throw new Error(`SWITCHBOARD_DB_URL (sqliteless) replaces the file store: unset ${file.join(" and ")}, or unset SWITCHBOARD_DB_URL`);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error("SWITCHBOARD_DB_URL must be an HTTP(S) URL, such as https://<host>/switchboard/");
+    }
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+      throw new Error("SWITCHBOARD_DB_URL must be an HTTP(S) URL without credentials (the token goes in SWITCHBOARD_DB_TOKEN)");
+    }
+    const authToken = env.SWITCHBOARD_DB_TOKEN?.trim();
+    if (!authToken && !dev) throw new Error("SWITCHBOARD_DB_URL needs SWITCHBOARD_DB_TOKEN, the bearer token of the database (or SWITCHBOARD_DEV_AUTH=1 for an open local server)");
+    return { kind: "sqliteless", url, ...(authToken ? { authToken } : {}) };
+  }
+  const path = env.SWITCHBOARD_DB ?? "switchboard.db";
+  const account = env.SWITCHBOARD_REPLICA_ACCOUNT;
+  return {
+    kind: "file",
+    path,
+    replica: account
+      ? {
+          account,
+          container: env.SWITCHBOARD_REPLICA_CONTAINER ?? "sqlite",
+          path: env.SWITCHBOARD_REPLICA_PATH ?? "switchboard",
+          syncInterval: env.SWITCHBOARD_REPLICA_SYNC_INTERVAL ?? "1s",
+        }
+      : null,
+  };
+}

@@ -19,6 +19,7 @@ import { mcpHandler } from "./mcp.ts";
 import { clearConnectCookie, connectCookieOf, OAuthError, type OAuthFlows } from "./oauth.ts";
 import type { ConfigStore, SqliteAuditSink, SqliteCredentialStore } from "./store.ts";
 import type { KeyStore } from "./keys.ts";
+import { UnavailableError } from "./handoff/handoff.ts";
 import type { SecretStore } from "./secrets.ts";
 
 export interface ProtectedResource {
@@ -132,6 +133,31 @@ export function router(options: ServerOptions): (request: Request) => Promise<Re
       : null;
   const callback =
     options.oauth && options.config ? connectCallback(options.oauth, options.gateway, (request) => baseOf(request).startsWith("https://")) : null;
+  const route = routes(options, { baseOf, mcpFor, fixedMcp, api, callback, resource });
+  // The database is not there for a moment (sqliteless restarts, or a copy that is not the writer): 503 with
+  // Retry-After, so the caller tries again. Any other error stays as it was.
+  return async (request) => {
+    try {
+      return await route(request);
+    } catch (error) {
+      if (!(error instanceof UnavailableError)) throw error;
+      return Response.json({ error: error.message }, { status: 503, headers: { "retry-after": String(error.retryAfterSeconds) } });
+    }
+  };
+}
+
+function routes(
+  options: ServerOptions,
+  parts: {
+    baseOf: (request: Request) => string;
+    mcpFor: (base: string) => (request: Request, profile: string | null) => Promise<Response>;
+    fixedMcp: ((request: Request, profile: string | null) => Promise<Response>) | null;
+    api: ((request: Request, path: string[]) => Promise<Response>) | null;
+    callback: ((request: Request) => Promise<Response>) | null;
+    resource: ProtectedResource | undefined;
+  },
+): (request: Request) => Promise<Response> {
+  const { baseOf, mcpFor, fixedMcp, api, callback, resource } = parts;
   return async (request) => {
     const { pathname } = new URL(request.url);
     if (options.web && pathname === "/api/config") {

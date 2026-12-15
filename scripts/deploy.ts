@@ -52,6 +52,15 @@
  *
  * The deployer can be a person (az login) or a service principal (azure/login in .github/workflows/release.yml).
  *
+ * The store, optional: the profile field `store: { "url": "https://<host>/<db>/" }` runs switchboard on a sqliteless
+ * database (Hrana, platform ADR 0017) instead of the SQLite file. The token of the database is never in the profile:
+ * the deploy reads it from the environment variable SWITCHBOARD_DB_TOKEN (exit 2 when it is missing), writes it to
+ * switchboard's vault as db-token through a temporary file, and the app reads it as a Key Vault secret. With it the app
+ * gets SWITCHBOARD_DB_URL and SWITCHBOARD_DB_TOKEN and none of the file store: no SWITCHBOARD_DB, no replica or
+ * Litestream variables, no disk. The module then makes no storage account and no role on one; an existing storage
+ * account of the file store is not changed and not deleted (a rollback to the file store uses it again). A profile
+ * without store deploys as before.
+ *
  * Secrets: no secret is on a command line, in a variable of this script, in the output or in the profile.
  */
 import { createHash } from "node:crypto";
@@ -135,6 +144,11 @@ const KEY_VAULT_NAME = /^[a-z][a-z0-9-]{1,22}[a-z0-9]$/;
 const STORAGE_NAME = /^[a-z0-9]{3,24}$/;
 
 export interface Deployment {
+  /**
+   * The sqliteless database (SWITCHBOARD_DB_URL), from the profile field store.url. Absent: the file store (SQLite with
+   * Litestream), as before; the field is then not in the object, so the deploy of such a profile does not change.
+   */
+  storeUrl?: string;
   subscription: string;
   resourceGroup: string;
   location: string;
@@ -176,6 +190,52 @@ export interface Deployment {
 }
 
 /**
+ * The profile field store: { "url": "https://<host>/<db>/" }, the sqliteless database. An HTTPS URL with a host, no
+ * credentials, query or fragment, and a path that names the database and ends with "/". A token in the profile is
+ * refused: it comes from SWITCHBOARD_DB_TOKEN (dbTokenFromEnv).
+ */
+export function parseStore(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error('store must be an object { "url": "https://<host>/<db>/" }');
+  const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (key === "token" || key === "authToken") throw new Error(`store.${key} is refused: the token is not in the profile; give it in the environment variable SWITCHBOARD_DB_TOKEN`);
+    if (key !== "url") throw new Error(`store has an unknown field "${key}"`);
+  }
+  const text = raw.url;
+  let url: URL;
+  try {
+    if (typeof text !== "string") throw new Error();
+    url = new URL(text);
+  } catch {
+    throw new Error('store.url must be the HTTPS URL of the sqliteless database, for example "https://<host>/switchboard/"');
+  }
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash) {
+    throw new Error("store.url must be an HTTPS URL without credentials, query, or fragment");
+  }
+  if (url.pathname === "/" || !url.pathname.endsWith("/")) throw new Error('store.url must name the database with a path that ends with "/", for example "https://<host>/switchboard/"');
+  return text as string;
+}
+
+/** The vault secret of the sqliteless token; infra/switchboard.bicep reads the same name. */
+export const DB_TOKEN_SECRET = "db-token";
+
+/**
+ * The token of the sqliteless database, from the environment of the deploy (the release workflow gives the secret
+ * SWITCHBOARD_DB_TOKEN). Null for the file store. Never in a message: the token is a secret.
+ */
+export function dbTokenFromEnv(d: Pick<Deployment, "storeUrl">, env: Record<string, string | undefined>): string | null {
+  if (!d.storeUrl) return null;
+  const token = env.SWITCHBOARD_DB_TOKEN?.trim() ?? "";
+  if (!token) {
+    throw new Error(
+      "the profile sets store.url (sqliteless), but the environment variable SWITCHBOARD_DB_TOKEN is missing or empty: " +
+        "set it to the bearer token of the database (it is never in the profile)",
+    );
+  }
+  return token;
+}
+
+/**
  * Reads the profile (JSON text, at `profileDir`) and the flags. Throws an Error with a message for the person. No
  * Azure call. `readFile` reads the seed configuration.
  */
@@ -190,12 +250,18 @@ export function parseDeployment(
   const merged: Record<string, string | boolean | undefined> = { ...flags };
   let seedBase = process.cwd();
   let identitiesBase = process.cwd();
+  let storeUrl: string | null = null;
   if (profileText !== undefined) {
     const profile = JSON.parse(profileText) as Record<string, unknown>;
     if (typeof profile !== "object" || profile === null || Array.isArray(profile)) throw new Error("the profile must be a JSON object");
     for (const [key, value] of Object.entries(profile)) {
       // The field "registry" named the Azure Container Registry before GHCR: the images are in GHCR now, so it is ignored.
       if (key === "registry") continue;
+      // The store has no flag: an object, from the profile only.
+      if (key === "store") {
+        storeUrl = parseStore(value);
+        continue;
+      }
       const flag = (FIELDS as Record<string, string>)[key];
       if (!flag) throw new Error(`the profile has an unknown field "${key}"`);
       if (explicit.has(flag)) continue;
@@ -312,6 +378,7 @@ export function parseDeployment(
   if (build !== null && build !== "local") throw new Error('--build takes only "local" (the local docker buildx); without it the images must be in GHCR');
   const mcpHosts = parseMcpHosts(optional("mcp-hosts"), prefix);
   return {
+    ...(storeUrl === null ? {} : { storeUrl }),
     subscription: need("subscription"),
     resourceGroup: need("resource-group"),
     location: need("location"),
@@ -574,6 +641,8 @@ export function moduleParameters(d: Deployment, ids: ModuleIds, deployApp: boole
   };
   // Off: no parameter, so the deploy is the same as before the setting.
   if (d.mcpHosts) values.mcpHostsGroup = d.mcpHosts.group;
+  // The file store (no store in the profile): no parameter, so the deploy is the same as before the setting.
+  if (d.storeUrl) values.storeUrl = d.storeUrl;
   if (platform) values.platformDashboardIds = platform.dashboardIds;
   return {
     $schema: "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
@@ -674,6 +743,7 @@ export async function checkHealth(
 async function main(): Promise<void> {
   const configPath = parseArgs({ options: { config: { type: "string" } }, strict: false, allowPositionals: true }).values.config;
   let d: Deployment;
+  let dbToken: string | null;
   try {
     d = parseDeployment(
       process.argv.slice(2),
@@ -681,6 +751,8 @@ async function main(): Promise<void> {
       (path) => readFileSync(path, "utf8"),
       typeof configPath === "string" ? dirname(resolve(configPath)) : process.cwd(),
     );
+    // Before any Azure call: a sqliteless profile without its token stops here.
+    dbToken = dbTokenFromEnv(d, process.env);
   } catch (error) {
     console.error(`deploy: ${(error as Error).message}`);
     process.exit(2);
@@ -790,7 +862,7 @@ async function main(): Promise<void> {
     } else {
       console.log(`  the Key Vault ${n.vault} is new`);
     }
-    if (d.storageName) {
+    if (d.storageName && !d.storeUrl) {
       const location = await az(["storage", "account", "show", ...rg, "--name", d.storageName, "--query", "location", "-o", "tsv"], { allowFailure: true });
       if (location && sameRegion(location, d.location) === false) throw new Error(`the storage account ${d.storageName} is in ${location}, not in ${d.location}; set location in the profile to ${location}`);
       console.log(location ? `  the storage account ${d.storageName} exists: its data stays` : `  the storage account ${d.storageName} is new`);
@@ -809,7 +881,11 @@ async function main(): Promise<void> {
       return out ? (JSON.parse(out) as Record<string, { value: string }>) : {};
     });
 
-  step("The module, first step: the identity, the store (SQLite with Litestream in Blob Storage), switchboard's Key Vault and the roles");
+  step(
+    d.storeUrl
+      ? `The module, first step: the identity, switchboard's Key Vault and the roles (the store is sqliteless at ${d.storeUrl}: no storage account; an existing one is kept for a rollback)`
+      : "The module, first step: the identity, the store (SQLite with Litestream in Blob Storage), switchboard's Key Vault and the roles",
+  );
   await deployModule(false);
 
   step("Secrets: the seal key and the static upstream secrets in switchboard's Key Vault");
@@ -837,6 +913,11 @@ async function main(): Promise<void> {
     // written to the vault on each deploy (so a new key in the workflow is used), through a temporary file.
     if (d.dryRun) console.log(`  (the platform status key goes to the vault as ${PLATFORM_STATUS_SECRET}, through a temporary file)`);
     else await withFile("secret", platform.key, (file) => az(["keyvault", "secret", "set", "--vault-name", n.vault, "--name", PLATFORM_STATUS_SECRET, "--file", file, "--query", "id", "-o", "none"]));
+  }
+  if (dbToken !== null) {
+    // The token of the sqliteless database (SWITCHBOARD_DB_TOKEN), written on each deploy so a new token is used.
+    if (d.dryRun) console.log(`  (the sqliteless token goes to the vault as ${DB_TOKEN_SECRET}, through a temporary file)`);
+    else await withFile("secret", dbToken, (file) => az(["keyvault", "secret", "set", "--vault-name", n.vault, "--name", DB_TOKEN_SECRET, "--file", file, "--query", "id", "-o", "none"]));
   }
   const missing: string[] = [];
   for (const env of d.staticSecrets) {

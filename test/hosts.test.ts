@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { parseConfig, type SandboxHostConfig, type UpstreamConfig } from "../src/config.ts";
-import { fileSource } from "../src/db.ts";
+
 import { controlHandler, HostStore, Hosts, type SandboxApi } from "../src/hosts.ts";
+import { openTestDb } from "./test-db.ts";
 
 const upstream: UpstreamConfig = parseConfig({
   upstreams: [
@@ -21,7 +22,7 @@ const upstream: UpstreamConfig = parseConfig({
 function setup(
   options: { endpointOf?: (sandbox: string) => string; boot?: boolean; streamFailures?: number; failBody?: unknown; freshMs?: number } = {},
 ) {
-  const store = new HostStore(fileSource(":memory:"));
+  const store = new HostStore(openTestDb());
   const connected = new Set<string>();
   const calls: string[] = [];
   const sandboxes = new Map<string, { env: Record<string, string>; endpoint: string }>();
@@ -92,7 +93,7 @@ describe("hosts", () => {
     const env = sandboxes.get("sb-1")!.env;
     expect(env.GATEWAY_ID).toBe("gateway-id");
     expect(env.HOST_NAME).toBe(name);
-    const row = store.get(name)!;
+    const row = (await store.get(name))!;
     expect(row).toMatchObject({ upstream: "ado", owner: "user:a", sandboxId: "sb-1", endpointId: "key-sb-1", joinTokenHash: null });
   });
 
@@ -124,7 +125,7 @@ describe("hosts", () => {
     sandboxes.delete("sb-1");
     expect((await route.fetch(route.url)).status).toBe(200);
     expect(calls).toEqual(["create sb-1", "resume sb-1", "create sb-1"]);
-    expect(store.get(Hosts.hostName("ado", "user:a"))!.endpointId).toBe("key-sb-1");
+    expect((await store.get(Hosts.hostName("ado", "user:a")))!.endpointId).toBe("key-sb-1");
   });
 
   test("the hello check: unknown host, pinned key, used token", async () => {
@@ -143,7 +144,7 @@ describe("hosts", () => {
     await store.start("h-x", "ado", "user:x", "0".repeat(64));
     expect(await hosts.hello({ name: "h-x", endpointId: "k", joinToken: "wrong" })).toBe(false);
     expect(await hosts.hello({ name: "h-x", endpointId: "k" })).toBe(false);
-    expect(store.get("h-x")!.endpointId).toBeNull();
+    expect((await store.get("h-x"))!.endpointId).toBeNull();
   });
 
   test("a new host whose first stream fails gets the request once more", async () => {

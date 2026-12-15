@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ADO_MCP_DOCKERFILE,
+  DB_TOKEN_SECRET,
+  dbTokenFromEnv,
   deployImages,
   DISK_SOURCES,
   diskImageName,
@@ -21,6 +23,7 @@ import {
   regionName,
   resourceNames,
   sameRegion,
+  parseStore,
   sandSteps,
   secretName,
 } from "../scripts/deploy.ts";
@@ -391,5 +394,110 @@ describe("images: the deploy never builds in Azure", () => {
     expect(script).not.toMatch(/"acr", "build"|"acr", "run"|"acr", "task"|azurecr\.io|"acr"/);
     const release = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8");
     expect(release).not.toMatch(/az acr|azurecr\.io|SWITCHBOARD_REGISTRY/);
+  });
+});
+
+describe("the store: sqliteless (profile store.url, token SWITCHBOARD_DB_TOKEN)", () => {
+  /**
+   * The output of the deploy for two profiles without store, written by the deploy before the store setting (the
+   * minimal profile and one with every field): the deployment and the module parameters of both steps, with and
+   * without the platform status. It must stay the same, byte for byte.
+   */
+  const baseline = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "deploy-file-store.json"), "utf8")) as {
+    files: Record<string, string>;
+    ids: Parameters<typeof moduleParameters>[1];
+    platform: NonNullable<Parameters<typeof moduleParameters>[3]>;
+  } & Record<"minimal" | "full", { profile: Record<string, unknown>; deployment: unknown; base: unknown; app: unknown; appWithPlatform: unknown }>;
+  const parse = (profileObject: Record<string, unknown>) =>
+    parseDeployment([], JSON.stringify(profileObject), (path) => baseline.files[basename(path)] ?? "", "/x/profiles");
+
+  test("a profile without store deploys byte for byte as before", () => {
+    for (const name of ["minimal", "full"] as const) {
+      const expected = baseline[name];
+      const d = parse(expected.profile);
+      expect(JSON.stringify(d)).toBe(JSON.stringify(expected.deployment));
+      expect(JSON.stringify(moduleParameters(d, baseline.ids, false))).toBe(JSON.stringify(expected.base));
+      expect(JSON.stringify(moduleParameters(d, baseline.ids, true))).toBe(JSON.stringify(expected.app));
+      expect(JSON.stringify(moduleParameters(d, baseline.ids, true, baseline.platform))).toBe(JSON.stringify(expected.appWithPlatform));
+      expect(dbTokenFromEnv(d, { SWITCHBOARD_DB_TOKEN: "ignored" })).toBeNull();
+    }
+  });
+
+  test("store.url goes to the module as storeUrl; nothing else changes and no token is a parameter", () => {
+    const url = "https://db.example.com/switchboard/";
+    for (const name of ["minimal", "full"] as const) {
+      const expected = baseline[name];
+      const d = parse({ ...expected.profile, store: { url } });
+      expect(d.storeUrl).toBe(url);
+      const { storeUrl: _storeUrl, ...rest } = d;
+      expect(JSON.stringify(rest)).toBe(JSON.stringify(expected.deployment));
+      for (const [deployApp, platform, before] of [
+        [false, null, expected.base],
+        [true, null, expected.app],
+        [true, baseline.platform, expected.appWithPlatform],
+      ] as const) {
+        const parameters = moduleParameters(d, baseline.ids, deployApp, platform);
+        expect(parameters.parameters.storeUrl).toEqual({ value: url });
+        const { storeUrl: _url, ...others } = parameters.parameters;
+        expect(JSON.stringify({ ...parameters, parameters: others })).toBe(JSON.stringify(before));
+        expect(JSON.stringify(parameters)).not.toContain("secret-token");
+      }
+    }
+  });
+
+  test("the token comes only from SWITCHBOARD_DB_TOKEN; without it the deploy stops", () => {
+    const d = parse({ ...baseline.minimal.profile, store: { url: "https://db.example.com/switchboard/" } });
+    expect(dbTokenFromEnv(d, { SWITCHBOARD_DB_TOKEN: " secret-token " })).toBe("secret-token");
+    for (const env of [{}, { SWITCHBOARD_DB_TOKEN: "" }, { SWITCHBOARD_DB_TOKEN: "  " }]) {
+      expect(() => dbTokenFromEnv(d, env)).toThrow("SWITCHBOARD_DB_TOKEN is missing or empty");
+    }
+    // The message never has the token.
+    expect(() => dbTokenFromEnv(d, {})).not.toThrow("secret-token");
+  });
+
+  test("store.url is an HTTPS URL that names a database; a token in the profile is refused", () => {
+    expect(parseStore({ url: "https://db.example.com/switchboard/" })).toBe("https://db.example.com/switchboard/");
+    const refused: [unknown, string][] = [
+      ["sqlite", "store must be an object"],
+      [["https://db.example.com/switchboard/"], "store must be an object"],
+      [{ url: "https://db.example.com/switchboard/", token: "x" }, "store.token is refused"],
+      [{ url: "https://db.example.com/switchboard/", authToken: "x" }, "store.authToken is refused"],
+      [{ url: "https://db.example.com/switchboard/", other: 1 }, 'unknown field "other"'],
+      [{}, "store.url must be the HTTPS URL"],
+      [{ url: 3 }, "store.url must be the HTTPS URL"],
+      [{ url: "http://db.example.com/switchboard/" }, "HTTPS URL without credentials"],
+      [{ url: "libsql://db.example.com/switchboard/" }, "HTTPS URL without credentials"],
+      [{ url: "https://user:pass@db.example.com/switchboard/" }, "HTTPS URL without credentials"],
+      [{ url: "https://db.example.com/switchboard/?x=1" }, "HTTPS URL without credentials"],
+      [{ url: "https://db.example.com/switchboard/#x" }, "HTTPS URL without credentials"],
+      [{ url: "https://db.example.com/" }, 'path that ends with "/"'],
+      [{ url: "https://db.example.com/switchboard" }, 'path that ends with "/"'],
+    ];
+    for (const [value, message] of refused) expect(() => parseStore(value)).toThrow(message);
+    // Through the profile, with the same messages.
+    expect(() => parse({ ...baseline.minimal.profile, store: { url: "https://db.example.com/switchboard/", token: "x" } })).toThrow("store.token is refused");
+  });
+
+  test("the module: with storeUrl, the sqliteless variables and secret, and no file store, disk or storage account", () => {
+    expect(bicep).toContain("param storeUrl string = ''");
+    expect(bicep).toContain("var sqliteless = !empty(storeUrl)");
+    expect(bicep).toContain(`var dbTokenSecret = '${DB_TOKEN_SECRET}'`);
+    expect(bicep).toContain("keyVaultUrl: '${vaultUri}secrets/${dbTokenSecret}'");
+    expect(bicep).toContain("{ name: 'SWITCHBOARD_DB_URL', value: storeUrl }");
+    expect(bicep).toContain("{ name: 'SWITCHBOARD_DB_TOKEN', secretRef: dbTokenSecret }");
+    expect(bicep).toContain("sqliteless ? [] : [{ name: 'SWITCHBOARD_DB', value: '${dataPath}/switchboard.db' }]");
+    expect(bicep).toContain("volumeMounts: sqliteless ? [] : [{ volumeName: 'data', mountPath: dataPath }]");
+    expect(bicep).toContain("volumes: sqliteless ? [] : [{ name: 'data', storageType: 'EmptyDir' }]");
+    for (const resource of ["storage", "blobService", "replica", "replicaWrite"]) {
+      expect(bicep).toMatch(new RegExp(`resource ${resource} '[^']+' = if \\(!sqliteless\\) \\{`));
+    }
+    // The replica variables only in the file store's branch: before the token, after the ternary's ":".
+    const storeEnv = bicep.slice(bicep.indexOf("var storeEnv"), bicep.indexOf("]", bicep.indexOf("LITESTREAM_REPLICA_URL")));
+    const fileBranch = storeEnv.slice(storeEnv.indexOf("] : ["));
+    for (const name of ["SWITCHBOARD_REPLICA_ACCOUNT", "SWITCHBOARD_REPLICA_CONTAINER", "SWITCHBOARD_REPLICA_PATH", "SWITCHBOARD_REPLICA_SYNC_INTERVAL", "LITESTREAM_REPLICA_URL"]) {
+      expect(fileBranch).toContain(name);
+    }
+    // The role on the storage account keeps its name (no second assignment for the file store).
+    expect(bicep).toContain("guid(resourceId('Microsoft.Storage/storageAccounts', storageAccountName), identity.id, roleBlobDataContributor)");
   });
 });

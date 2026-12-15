@@ -167,8 +167,8 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
     }
   };
 
-  const current = () => {
-    const latest = options.configs.latest();
+  const current = async () => {
+    const latest = await options.configs.latest();
     return { config: options.gateway.config, version: latest ? { id: latest.id, createdAt: latest.createdAt, actor: latest.actor } : null };
   };
 
@@ -220,7 +220,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
             setup: preset.setup,
           };
         }),
-        version: current().version,
+        version: (await current()).version,
       });
     }
 
@@ -318,7 +318,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
       return json({
         valid: true,
         warnings: configWarnings(config, known.tools),
-        preview: previewChanges(options.gateway.config, config, knownCallers(options, caller), known.tools),
+        preview: previewChanges(options.gateway.config, config, await knownCallers(options, caller), known.tools),
         toolsChecked: [...known.tools.keys()],
         // The tools for the editor's suggestions: names, tiers and the argument names of each.
         tools: Object.fromEntries(
@@ -338,7 +338,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
 
     if (section === "config") {
       if (name === undefined) {
-        if (request.method === "GET") return json(current());
+        if (request.method === "GET") return json(await current());
         if (request.method !== "PUT") return method("GET, PUT");
         const body = await readBody(request, ConfigBody);
         if (body instanceof Response) return body;
@@ -351,10 +351,10 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
         const before = params.get("before") ? Number(params.get("before")) : undefined;
         const limit = params.get("limit") ? Number(params.get("limit")) : 50;
         if ((before !== undefined && !Number.isInteger(before)) || !Number.isInteger(limit)) return json({ error: "before and limit are numbers" }, 400);
-        return json({ versions: options.configs.versions(limit, before) });
+        return json({ versions: await options.configs.versions(limit, before) });
       }
       const id = Number(action);
-      const version = Number.isInteger(id) ? options.configs.version(id) : null;
+      const version = Number.isInteger(id) ? await options.configs.version(id) : null;
       return version ? json(version) : notFound();
     }
 
@@ -482,7 +482,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
       if ((before !== undefined && !Number.isInteger(before)) || !Number.isInteger(limit)) return json({ error: "before and limit are numbers" }, 400);
       const field = (key: string) => params.get(key) || null;
       return json({
-        calls: options.audit.search(
+        calls: await options.audit.search(
           {
             owner: field("owner"),
             userId: field("userId"),
@@ -509,7 +509,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
       if (extra === undefined) {
         if (path.length !== 3) return notFound();
         if (request.method !== "GET") return method("GET");
-        const set = new Map(options.credentials.list(owner).map((row) => [row.upstream, row.updatedAt]));
+        const set = new Map((await options.credentials.list(owner)).map((row) => [row.upstream, row.updatedAt]));
         return json({
           owner,
           connections: own.map(({ upstream, entry }) => ({
@@ -564,7 +564,7 @@ export function adminHandler(options: AdminOptions): (request: Request, path: st
 }
 
 /** The callers of the change preview: the agent identities (sand and direct), the admin, and the recent callers in the audit. */
-function knownCallers(options: AdminOptions, admin: Caller): PreviewCaller[] {
+async function knownCallers(options: AdminOptions, admin: Caller): Promise<PreviewCaller[]> {
     const callers = new Map<string, PreviewCaller>();
     const add = (caller: PreviewCaller) => {
       const { interface: _i, owner: _o, via: _v, ...attributes } = caller.attributes;
@@ -575,7 +575,7 @@ function knownCallers(options: AdminOptions, admin: Caller): PreviewCaller[] {
     for (const identity of options.identities ?? []) {
       for (const iface of ["sand", "direct"]) add({ owner: `agent:${identity.name}`, interface: iface, attributes: {}, profile: null });
     }
-    for (const record of options.audit?.search({}, 200) ?? []) {
+    for (const record of (await options.audit?.search({}, 200)) ?? []) {
       if (record.event !== "tool.call") continue;
       add({ owner: record.owner, interface: record.interface, attributes: record.attributes, profile: record.profile });
     }

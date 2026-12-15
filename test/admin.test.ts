@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ADMIN_ROLE, Authenticators, DevAuth } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
-import { fileSource } from "../src/db.ts";
+
 import { OAuthDiscovery, REGISTRATION_OWNER } from "../src/discovery.ts";
 import { Gateway } from "../src/gateway.ts";
 import { OAuthFlows, oauthClients } from "../src/oauth.ts";
@@ -15,6 +15,7 @@ import { TokenBroker } from "../src/tokens.ts";
 import { fakeUpstream, type FakeUpstream } from "./fake-upstream.ts";
 import { fakeVault } from "./fake-vault.ts";
 import { generateKeyPairSync } from "node:crypto";
+import { openTestDb } from "./test-db.ts";
 
 let servers: FakeUpstream[] = [];
 afterEach(() => {
@@ -28,11 +29,11 @@ const person = { "x-switchboard-user": "user-1" };
 async function setup(keys?: KeyStore) {
   const upstream = fakeUpstream();
   servers.push(upstream);
-  const source = fileSource(":memory:");
+  const db = openTestDb();
   const sealer = await Sealer.fromBase64(Sealer.newKey());
-  const credentials = new SqliteCredentialStore(source, sealer);
-  const secrets = new SealedSecretStore(source, sealer);
-  const configs = new ConfigStore(source);
+  const credentials = new SqliteCredentialStore(db, sealer);
+  const secrets = new SealedSecretStore(db, sealer);
+  const configs = new ConfigStore(db);
   const config = await configs.save(
     {
       upstreams: [
@@ -49,8 +50,8 @@ async function setup(keys?: KeyStore) {
     },
     "seed",
   );
-  const audit = new SqliteAuditSink(source, () => {});
-  const oauth = new OAuthFlows({ source, credentials });
+  const audit = new SqliteAuditSink(db, () => {});
+  const oauth = new OAuthFlows({ db, credentials });
   const gateway = new Gateway({ config, credentials, tokens: new TokenBroker({ oauth }), audit, log: () => {} });
   const handler = router({
     auth: new Authenticators([new DevAuth()]),
@@ -503,10 +504,10 @@ describe("OAuth discovery", () => {
       }
       return new Response(null, { status: 404 });
     };
-    const source = fileSource(":memory:");
-    const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const db = openTestDb();
+    const credentials = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
     const discovery = new OAuthDiscovery(credentials, { fetch: fetchImpl });
-    const oauth = new OAuthFlows({ source, credentials, clients: oauthClients({}, undefined, discovery.client) });
+    const oauth = new OAuthFlows({ db, credentials, clients: oauthClients({}, undefined, discovery.client) });
     const upstream = parseConfig({
       upstreams: [{ name: "jira", url: "https://mcp.example.com/v1/mcp", credentials: [{ owners: ["user:*"], kind: "oauth", discover: true }] }],
     }).upstreams[0]!;
@@ -542,10 +543,10 @@ describe("OAuth discovery", () => {
       }
       return new Response(null, { status: 404 });
     };
-    const source = fileSource(":memory:");
-    const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const db = openTestDb();
+    const credentials = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
     const discovery = new OAuthDiscovery(credentials, { fetch: fetchImpl });
-    const oauth = new OAuthFlows({ source, credentials, clients: oauthClients({}, undefined, discovery.client) });
+    const oauth = new OAuthFlows({ db, credentials, clients: oauthClients({}, undefined, discovery.client) });
     const upstream = parseConfig({
       upstreams: [{
         name: "github",
