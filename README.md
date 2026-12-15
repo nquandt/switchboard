@@ -135,7 +135,7 @@ reload and sends the API to the service on port 8080.
 ## Compatibility
 
 `GET /v1/version` (no sign-in) gives the deployed version, the API version of switchboard and what this version needs
-from the other products: `{ "version": "0.16.1", "api": 1, "requires": {}, "imageTag": "v0.16.1" }` (`imageTag` only in an image).
+from the other products: `{ "version": "0.16.2", "api": 1, "requires": {}, "imageTag": "v0.16.2" }` (`imageTag` only in an image).
 
 | Product | Lowest version that switchboard needs | API version |
 | --- | --- | --- |
