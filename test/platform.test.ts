@@ -33,4 +33,5 @@ test("the checks use only what switchboard knows", () => {
     { name: "config", state: "warn", detail: "0 upstream(s)" },
   ]);
   expect(statusChecks({ upstreams: () => 1, handoff: () => ({ ready: true, role: "writer" }) })[0]).toEqual({ name: "database", state: "ok", detail: "writer" });
+  expect(statusChecks({ upstreams: () => 1, store: "sqliteless" })[0]).toEqual({ name: "database", state: "ok", detail: "sqliteless" });
 });

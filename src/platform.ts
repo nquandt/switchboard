@@ -16,6 +16,8 @@ export interface PlatformStatusOptions {
   version: string;
   /** The writer handoff (a deploy); absent: a local SQLite file. */
   handoff?: () => { ready: boolean; role: Role };
+  /** The store kind (startup.ts `storeFrom`); default "file". */
+  store?: "sqliteless" | "file";
   /** The number of upstreams in the configuration that is served. */
   upstreams: () => number;
   env?: ResponderOptions["env"];
@@ -23,10 +25,10 @@ export interface PlatformStatusOptions {
   loadIroh?: ResponderOptions["loadIroh"];
 }
 
-export function statusChecks(options: Pick<PlatformStatusOptions, "handoff" | "upstreams">): Check[] {
+export function statusChecks(options: Pick<PlatformStatusOptions, "handoff" | "store" | "upstreams">): Check[] {
   const checks: Check[] = [];
   const state = options.handoff?.();
-  if (!state) checks.push({ name: "database", state: "ok", detail: "local file" });
+  if (!state) checks.push({ name: "database", state: "ok", detail: options.store === "sqliteless" ? "sqliteless" : "local file" });
   else if (state.ready) checks.push({ name: "database", state: "ok", detail: state.role });
   else checks.push({ name: "database", state: state.role === "stopped" ? "fail" : "warn", detail: `not ready (${state.role})` });
   const upstreams = options.upstreams();

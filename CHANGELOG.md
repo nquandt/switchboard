@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Platform status: the database check says "sqliteless" when `SWITCHBOARD_DB_URL` selects sqliteless. Before, it said
+  "local file" for every store without a blob handoff.
+
 ## 0.16.1
 
 Read [docs/upgrades/0.16.1.md](docs/upgrades/0.16.1.md) before the deploy.
