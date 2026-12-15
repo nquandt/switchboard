@@ -224,6 +224,7 @@ console.error(
 // PLATFORM_DASHBOARD_IDS; never throws; not awaited.
 const platformStatus = startPlatformStatus({
   version: pkg.version,
+  store: store.kind,
   upstreams: () => gateway.config.upstreams.length,
   ...(handoff ? { handoff: () => ({ ready: handoff.ready, role: handoff.role }) } : {}),
 });
