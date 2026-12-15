@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
-Read [docs/upgrades/unreleased.md](docs/upgrades/unreleased.md) before the deploy.
+Read [docs/upgrades/0.16.0.md](docs/upgrades/0.16.0.md) before the deploy.
 
 - A second store: sqliteless over Hrana (platform ADR 0017), selected by `SWITCHBOARD_DB_URL` and
   `SWITCHBOARD_DB_TOKEN` (README, "Configuration"; docs/design.md, "Stack"). The SQLite file with Litestream stays the
