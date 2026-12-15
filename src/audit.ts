@@ -15,9 +15,12 @@ export interface AuditRecord {
    * can finish), `admin.credential.delete_all` (the kill switch of an upstream: `tool` is the upstream, with
    * `attributes.upstream` and `attributes.count`, the number of connections deleted), `admin.config.save` (the new version id, with
    * `attributes.version`, `basedOn` when given, `change` and the `target` upstream of an upstream change).
+   * `request.denied`: a request refused after the caller's token check and before any tool (no `upstream`, `tool` or
+   * `tier`; outcome `denied`, with the `reason` in `detail`), such as `profile_mismatch` (auth.ts `sandCaller`).
    */
   event:
     | "tool.call"
+    | "request.denied"
     | "admin.secret.put"
     | "admin.secret.delete"
     | "admin.key.put"

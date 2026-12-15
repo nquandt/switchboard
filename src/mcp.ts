@@ -44,6 +44,10 @@ export function mcpHandler(options: McpHandlerOptions): (request: Request, profi
       if (error.status === 401 && options.resourceMetadataUrl) {
         headers["www-authenticate"] = `Bearer resource_metadata="${options.resourceMetadataUrl}"`;
       }
+      if (error.refusal) {
+        options.gateway.recordRefusal(error.refusal);
+        return Response.json({ error: error.message, reason: error.refusal.reason }, { status: error.status, headers });
+      }
       return Response.json({ error: error.message }, { status: error.status, headers });
     }
     const length = Number(request.headers.get("content-length") ?? "0");

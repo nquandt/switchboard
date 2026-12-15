@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { MemoryAuditSink } from "../src/audit.ts";
-import { Authenticators, DevAuth, EntraUserAuth, RELAY_ROLE, SandRelayAuth, USER_SCOPE } from "../src/auth.ts";
+import { AGENT_ROLE, AuthError, Authenticators, DevAuth, EntraAgentAuth, EntraUserAuth, RELAY_ROLE, SandRelayAuth, USER_SCOPE, sandCaller } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
 import { MemoryCredentialStore } from "../src/credentials.ts";
 import { Gateway } from "../src/gateway.ts";
@@ -326,5 +326,187 @@ describe("the toolbox", () => {
     } finally {
       upstream.stop();
     }
+  });
+});
+
+describe("x-sand-profile: the profile that Sand fixed for the session", async () => {
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" }] });
+  const settings = { tenantId: "tenant", audience: "api://switchboard" };
+  const auth = new Authenticators([
+    new SandRelayAuth({ ...settings, callerAppId: "sand-app" }, keys),
+    new EntraAgentAuth({ ...settings, identities: [{ name: "release-bot", clientId: "bot-client" }] }, keys),
+    new EntraUserAuth(settings, keys),
+  ]);
+  const sign = (claims: Record<string, unknown>) =>
+    new SignJWT({ tid: "tenant", ...claims })
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuer("https://login.microsoftonline.com/tenant/v2.0")
+      .setAudience("api://switchboard")
+      .setExpirationTime("5m")
+      .sign(privateKey);
+  const relay = async (headers: Record<string, string> = {}) => ({
+    authorization: `Bearer ${await sign({ azp: "sand-app", idtyp: "app", roles: [RELAY_ROLE] })}`,
+    "x-sand-principal": "agent:release-bot",
+    "x-sand-session": "ses-1",
+    ...headers,
+  });
+  const person = async (headers: Record<string, string> = {}) => ({
+    authorization: `Bearer ${await sign({ azp: "claude-code", oid: "user-2", scp: USER_SCOPE })}`,
+    ...headers,
+  });
+  const agent = async (headers: Record<string, string> = {}) => ({
+    authorization: `Bearer ${await sign({ azp: "bot-client", idtyp: "app", roles: [AGENT_ROLE] })}`,
+    ...headers,
+  });
+  const meta = ["tool_search", "call_tool"];
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+
+  async function setup() {
+    const upstream = fakeUpstream();
+    const audit = new MemoryAuditSink();
+    const gateway = new Gateway({
+      config: parseConfig({
+        upstreams: [{ name: "gh", url: upstream.url }],
+        rules: [{ upstreams: ["gh"], maxTier: "read" }],
+        profiles: { none: { upstreams: [] }, all: {} },
+      }),
+      credentials: new MemoryCredentialStore(),
+      audit,
+      log: () => {},
+    });
+    const handler = router({ auth, gateway, version: "0.0.0" });
+    const names = async (headers: Record<string, string>, path = "/mcp") => {
+      const answer = await post(handler, list, headers, `${path}?load=gh__*`);
+      expect(answer.status).toBe(200);
+      return ((await answer.json()) as { result: { tools: { name: string }[] } }).result.tools.map((tool) => tool.name);
+    };
+    return { upstream, audit, handler, names };
+  }
+
+  test("header only: the header is the caller's profile", async () => {
+    const { upstream, names } = await setup();
+    try {
+      expect(await names(await relay())).toEqual(["gh__search", ...meta]);
+      expect(await names(await relay({ "x-sand-profile": "none" }))).toEqual(meta);
+      expect(await names(await relay({ "x-sand-profile": "all" }))).toEqual(["gh__search", ...meta]);
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("an unknown profile from the header grants nothing", async () => {
+    const { upstream, names } = await setup();
+    try {
+      expect(await names(await relay({ "x-sand-profile": "ghost" }))).toEqual(meta);
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("path only: unchanged", async () => {
+    const { upstream, names } = await setup();
+    try {
+      expect(await names(await relay(), "/mcp/none")).toEqual(meta);
+      expect(await names(await relay(), "/mcp/all")).toEqual(["gh__search", ...meta]);
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("the same profile in the path and the header is fine", async () => {
+    const { upstream, audit, names } = await setup();
+    try {
+      expect(await names(await relay({ "x-sand-profile": "all" }), "/mcp/all")).toEqual(["gh__search", ...meta]);
+      expect(await names(await relay({ "x-sand-profile": "none" }), "/mcp/none")).toEqual(meta);
+      expect(audit.records.filter((record) => record.event === "request.denied")).toEqual([]);
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("another profile in the path is refused with profile_mismatch (403) and an audit record", async () => {
+    const { upstream, audit, handler } = await setup();
+    try {
+      // The path can neither widen the session's profile nor pick another one.
+      for (const [fixed, path] of [["none", "all"], ["all", "none"]] as const) {
+        const answer = await post(handler, list, await relay({ "x-sand-profile": fixed, "x-sand-request-id": `req-${fixed}` }), `/mcp/${path}`);
+        expect(answer.status).toBe(403);
+        const json = (await answer.json()) as { error: string; reason: string };
+        expect(json.reason).toBe("profile_mismatch");
+        expect(json.error).toContain(fixed);
+      }
+      expect(audit.records.map(({ at: _at, ...record }) => record)).toEqual(
+        (["none", "all"] as const).map((fixed) => ({
+          event: "request.denied" as const,
+          owner: "agent:release-bot",
+          userId: null,
+          interface: "sand",
+          attributes: { interface: "sand", owner: "agent:release-bot", "sand.session": "ses-1" },
+          profile: fixed === "none" ? "all" : "none",
+          requestId: `req-${fixed}`,
+          upstream: "",
+          tool: "",
+          tier: null,
+          outcome: "denied" as const,
+          ms: 0,
+          detail: { reason: "profile_mismatch", sandProfile: fixed },
+        })),
+      );
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("a value that is not a profile name is 401, as the other bad sand headers", async () => {
+    const { upstream, audit, handler } = await setup();
+    try {
+      for (const bad of ["None", "no profile", "-x", "a".repeat(33), "x/y"]) {
+        const answer = await post(handler, list, await relay({ "x-sand-profile": bad }), "/mcp");
+        expect(answer.status).toBe(401);
+        expect(((await answer.json()) as { error: string }).error).toContain("x-sand-profile");
+      }
+      expect(audit.records).toEqual([]);
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("a person's token and an agent identity's token ignore the header", async () => {
+    const { upstream, names } = await setup();
+    try {
+      for (const caller of [person, agent]) {
+        expect(await names(await caller({ "x-sand-profile": "none" }))).toEqual(["gh__search", ...meta]);
+        expect(await names(await caller({ "x-sand-profile": "Not Valid" }))).toEqual(["gh__search", ...meta]);
+        // The path still narrows, and no mismatch is checked.
+        expect(await names(await caller({ "x-sand-profile": "all" }), "/mcp/none")).toEqual(meta);
+      }
+    } finally {
+      upstream.stop();
+    }
+  });
+
+  test("a dev direct caller ignores the header", async () => {
+    const dev = new Authenticators([new DevAuth()]);
+    const headers = { "x-switchboard-user": "u", "x-sand-profile": "none" };
+    expect(await dev.authenticate(new Request("http://sb/mcp/all", { headers }), "all")).toMatchObject({ interface: "direct", profile: "all" });
+    expect((await dev.authenticate(new Request("http://sb/mcp", { headers }), null)).profile).toBeNull();
+  });
+
+  test("sandCaller: the profile from the header, the path, or a refusal", () => {
+    const request = (headers: Record<string, string>, profile: string | null) => ({ headers: new Headers({ "x-sand-user": "u", ...headers }), token: null, profile });
+    expect(sandCaller(request({ "x-sand-profile": "review" }, null)).profile).toBe("review");
+    expect(sandCaller(request({}, "review")).profile).toBe("review");
+    expect(sandCaller(request({ "x-sand-profile": "" }, null)).profile).toBeNull();
+    expect(sandCaller(request({ "x-sand-profile": "review" }, "review")).profile).toBe("review");
+    let refused: unknown;
+    try {
+      sandCaller(request({ "x-sand-profile": "review" }, "ops"));
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(AuthError);
+    expect((refused as AuthError).status).toBe(403);
+    expect((refused as AuthError).refusal).toMatchObject({ reason: "profile_mismatch", caller: { owner: "user:u", profile: "ops" } });
   });
 });

@@ -3,7 +3,7 @@
  * its upstream with the credential of the person. A tool is `<upstream>__<tool>`.
  */
 import type { AuditRecord, AuditSink } from "./audit.ts";
-import { userOwner, type Caller } from "./auth.ts";
+import { userOwner, type Caller, type Refusal } from "./auth.ts";
 import { CALLER_HEADERS, callerFactsOf, credentialFor, tierRank, type Config, type Tier, type UpstreamConfig } from "./config.ts";
 import { matchesAny } from "./pattern.ts";
 import type { KnownTool } from "./lint.ts";
@@ -178,6 +178,27 @@ export class Gateway {
         ];
       }),
     );
+  }
+
+  /** The audit record of a request that the adapter refused after the token check (auth.ts `Refusal`). */
+  recordRefusal(refusal: Refusal): void {
+    const { caller } = refusal;
+    this.options.audit.write({
+      at: new Date(this.now()).toISOString(),
+      event: "request.denied",
+      owner: caller.owner,
+      userId: caller.userId,
+      interface: caller.interface,
+      attributes: caller.attributes,
+      profile: caller.profile,
+      requestId: caller.requestId,
+      upstream: "",
+      tool: "",
+      tier: null,
+      outcome: "denied",
+      ms: 0,
+      detail: refusal.detail,
+    });
   }
 
   /**

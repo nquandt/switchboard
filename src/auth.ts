@@ -5,7 +5,7 @@
  *
  * - `sand`: Sand's relay. An app token of Sand's managed identity with the app role `Switchboard.Relay`, and the
  *   headers `x-sand-principal`, `x-sand-user`, `x-sand-sandbox`, `x-sand-session`, `x-sand-labels`,
- *   `x-sand-request-id`. The headers are trusted only after the token check.
+ *   `x-sand-profile`, `x-sand-request-id`. The headers are trusted only after the token check.
  * - `direct`: a person's own harness (Claude Code, Cursor, a script). A delegated Entra token for switchboard with
  *   the scope `Switchboard.Use`.
  *
@@ -35,8 +35,8 @@ export interface Caller {
    */
   attributes: Record<string, string>;
   /**
-   * From `/mcp/<profile>`. The caller picks it, thus it can only narrow what the rules grant (see policy.ts); it is
-   * never a policy attribute.
+   * From `/mcp/<profile>`, or for sand from `x-sand-profile` (the profile that Sand fixed for the session). It can only
+   * narrow what the rules grant (see policy.ts); it is never a policy attribute.
    */
   profile: string | null;
   requestId: string | null;
@@ -98,8 +98,26 @@ export function parseIdentities(json: string | undefined): AgentIdentity[] {
   });
 }
 
+/** A profile name: the same as the path `/mcp/<profile>` (server.ts) and the names in the configuration. */
+export const PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * A refusal of a caller that passed the token check, for the audit: the caller (as far as it is known) and why.
+ * `profile_mismatch`: Sand's `x-sand-profile` and the path `/mcp/<profile>` name two profiles.
+ */
+export interface Refusal {
+  reason: "profile_mismatch";
+  caller: Caller;
+  detail: Record<string, unknown>;
+}
+
 export class AuthError extends Error {
-  constructor(readonly status: 401 | 403, message: string) {
+  constructor(
+    readonly status: 401 | 403,
+    message: string,
+    /** Set when the request is refused after the token check: the MCP endpoint writes an audit record of it. */
+    readonly refusal?: Refusal,
+  ) {
     super(message);
   }
 }
@@ -345,6 +363,11 @@ function directCaller(userId: string, request: AuthRequest): Caller {
  * Sand's headers. The owner is `x-sand-principal` (the sandbox owner, passed through as it is); a Sand without it
  * sends only `x-sand-user`, whose owner is `user:<x-sand-user>`. `x-sand-user` is the person who started the sandbox,
  * and is absent for an agent sandbox that no person started.
+ *
+ * `x-sand-profile` is the profile that Sand fixed for the session. With no profile in the path it is the caller's
+ * profile; with the same profile in the path nothing changes; with another profile in the path the request is refused
+ * (403, `profile_mismatch`), so that a sandbox cannot leave the profile of its session by its choice of path. Only
+ * this function reads the header: the direct and agent adapters ignore it.
  */
 export function sandCaller(request: AuthRequest, identities: AgentIdentity[] = []): Caller {
   const headers = request.headers;
@@ -372,15 +395,25 @@ export function sandCaller(request: AuthRequest, identities: AgentIdentity[] = [
       }
     }
   }
+  const fixed = headers.get("x-sand-profile") || null;
+  if (fixed !== null && !PROFILE_NAME.test(fixed)) throw new AuthError(401, "x-sand-profile must be a profile name (a-z, 0-9, -)");
   const agent = identities.find((identity) => `agent:${identity.name}` === owner);
-  return {
+  const caller: Caller = {
     owner,
     userId,
     upstreamTokens: upstreamTokensOf(headers),
     agentClientId: agent?.clientId ?? null,
     interface: "sand",
     attributes,
-    profile: request.profile,
+    profile: request.profile ?? fixed,
     requestId: headers.get("x-sand-request-id"),
   };
+  if (fixed !== null && request.profile !== null && request.profile !== fixed) {
+    throw new AuthError(403, `the session's profile is ${fixed}, and the path asks for the profile ${request.profile}`, {
+      reason: "profile_mismatch",
+      caller,
+      detail: { reason: "profile_mismatch", sandProfile: fixed },
+    });
+  }
+  return caller;
 }

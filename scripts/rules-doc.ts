@@ -85,6 +85,11 @@ editor there takes the same JSON as this page. \`GET /api/admin/schema\` gives t
   temporary access, such as a write grant for one release. The check is at each list and call (no restart).
 - A profile (\`/mcp/<profile>\`) narrows what the rules grant: fewer upstreams, or a lower tier. The caller picks it,
   thus it never adds anything.
+- Sand can fix the profile of a session: its relay sends it as \`x-sand-profile\`. With no profile in the path, that
+  is the caller's profile; the same profile in the path changes nothing; another profile in the path is refused (HTTP
+  403, \`reason: "profile_mismatch"\`, and an audit record \`request.denied\`). A profile that is not in \`profiles\`
+  grants nothing. Only Sand's relay token can set it: on a person's or an agent identity's own token the header is
+  ignored.
 
 A pattern is an exact value, or a prefix followed by \`*\` (\`agent:*\`, \`github__get_*\`). A tool pattern has the
 form \`<upstream>__<tool>\`.
