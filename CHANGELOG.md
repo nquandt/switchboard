@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
+
+Read [docs/upgrades/0.17.0.md](docs/upgrades/0.17.0.md) before the deploy.
 
 - The sand adapter reads `x-sand-profile`, the profile that Sand fixed for the session. With no profile in the path it
   is the caller's profile; the same profile in `/mcp/<profile>` changes nothing; another profile in the path is refused
