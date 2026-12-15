@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { MemoryAuditSink } from "../src/audit.ts";
 import { Authenticators, DevAuth, sandCaller, AuthError } from "../src/auth.ts";
 import { parseConfig } from "../src/config.ts";
-import { fileSource } from "../src/db.ts";
+
 import { Gateway } from "../src/gateway.ts";
 import { CredentialMissing } from "../src/credentials.ts";
 import { TokenBroker } from "../src/tokens.ts";
@@ -12,6 +12,7 @@ import { Sealer } from "../src/seal.ts";
 import { router } from "../src/server.ts";
 import { SqliteAuditSink, SqliteCredentialStore } from "../src/store.ts";
 import { fakeUpstream, type FakeUpstream } from "./fake-upstream.ts";
+import { openTestDb } from "./test-db.ts";
 
 /** A fake OAuth server: the token endpoint of an upstream. */
 function fakeAuthServer() {
@@ -58,8 +59,8 @@ async function setup() {
   const upstream: FakeUpstream = fakeUpstream();
   stops.push(auth.stop, upstream.stop);
   let now = Date.parse("2026-12-01T00:00:00Z");
-  const source = fileSource(":memory:");
-  const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()), () => new Date(now));
+  const db = openTestDb();
+  const credentials = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()), () => new Date(now));
   const config = parseConfig({
     upstreams: [
       {
@@ -81,8 +82,8 @@ async function setup() {
       { match: { owner: "agent:release-bot" }, upstreams: ["gh"], maxTier: "write" },
     ],
   });
-  const oauth = new OAuthFlows({ source, credentials, env: { GH_CLIENT_SECRET: "shh" }, now: () => now });
-  const audit = new SqliteAuditSink(source, () => {});
+  const oauth = new OAuthFlows({ db, credentials, env: { GH_CLIENT_SECRET: "shh" }, now: () => now });
+  const audit = new SqliteAuditSink(db, () => {});
   const gateway = new Gateway({ config, credentials, tokens: new TokenBroker({ oauth }), audit, log: () => {}, now: () => now });
   const handler = router({
     auth: new Authenticators([new DevAuth()]),
@@ -103,7 +104,7 @@ async function setup() {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
     );
-  return { auth, upstream, oauth, credentials, gateway, audit, call, advance: (ms: number) => (now += ms) };
+  return { auth, upstream, oauth, credentials, gateway, audit, call, db, advance: (ms: number) => (now += ms) };
 }
 
 const person = { "x-switchboard-user": "User-1" };
@@ -263,7 +264,7 @@ describe("OAuth connect", () => {
   });
 
   test("a caller that read the old tokens while a refresh ran does not refresh again", async () => {
-    const { auth, credentials, gateway } = await setup();
+    const { auth, credentials, gateway, db } = await setup();
     const start = Date.parse("2026-12-01T00:00:00Z");
     await credentials.put("user:u", "gh", JSON.stringify({ accessToken: "old", refreshToken: "refresh-1", expiresAt: start + 30_000, scope: null }));
     // The second caller reads the old tokens at once, and gets them only after the first refresh is done.
@@ -282,7 +283,7 @@ describe("OAuth connect", () => {
       delete: (owner: string, upstream: string) => credentials.delete(owner, upstream),
       update: (owner: string, upstream: string, secret: string) => credentials.update(owner, upstream, secret),
     };
-    const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials: gated, env: { GH_CLIENT_SECRET: "shh" }, now: () => start });
+    const oauth = new OAuthFlows({ db, credentials: gated, env: { GH_CLIENT_SECRET: "shh" }, now: () => start });
     const upstream = gateway.config.upstreams[0]!;
     const first = oauth.accessToken("user:u", upstream);
     const second = oauth.accessToken("user:u", upstream);
@@ -293,7 +294,7 @@ describe("OAuth connect", () => {
   });
 
   test("a refresh that runs while the kill switch deletes the connection does not store its tokens", async () => {
-    const { credentials, gateway } = await setup();
+    const { credentials, gateway, db } = await setup();
     const start = Date.parse("2026-12-01T00:00:00Z");
     await credentials.put("user:u", "gh", JSON.stringify({ accessToken: "old", refreshToken: "refresh-1", expiresAt: start + 30_000, scope: null }));
     let asked!: () => void;
@@ -305,7 +306,7 @@ describe("OAuth connect", () => {
       await answered;
       return Response.json({ access_token: "new", refresh_token: "refresh-2", expires_in: 3600 });
     };
-    const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials, env: { GH_CLIENT_SECRET: "shh" }, fetch, now: () => start });
+    const oauth = new OAuthFlows({ db, credentials, env: { GH_CLIENT_SECRET: "shh" }, fetch, now: () => start });
     const token = oauth.accessToken("user:u", gateway.config.upstreams[0]!);
     await tokenAsked;
     expect(await credentials.deleteUpstream("gh")).toEqual(["user:u"]);
@@ -396,7 +397,7 @@ describe("the web app", () => {
     writeFileSync(`${dir}/index.html`, "<!doctype html><div id=root></div>");
     writeFileSync(`${dir}/assets/app-1.js`, "console.log(1)");
     const config = parseConfig({});
-    const gateway = new Gateway({ config, credentials: new SqliteCredentialStore(fileSource(":memory:"), await Sealer.fromBase64(Sealer.newKey())), audit: new MemoryAuditSink() });
+    const gateway = new Gateway({ config, credentials: new SqliteCredentialStore(openTestDb(), await Sealer.fromBase64(Sealer.newKey())), audit: new MemoryAuditSink() });
     const signIn = { tenantId: "t", clientId: "c", scope: "api://c/Switchboard.Use" };
     const handler = router({ auth: new Authenticators([new DevAuth()]), gateway, version: "9", web: { dir, signIn } });
     const get = (path: string) => handler(new Request(`https://switchboard.example.com${path}`));
@@ -442,10 +443,10 @@ describe("the public address", () => {
 
   async function discoverSetup(publicUrl: string | undefined) {
     const dcr = dcrServer();
-    const source = fileSource(":memory:");
-    const credentials = new SqliteCredentialStore(source, await Sealer.fromBase64(Sealer.newKey()));
+    const db = openTestDb();
+    const credentials = new SqliteCredentialStore(db, await Sealer.fromBase64(Sealer.newKey()));
     const discovery = new OAuthDiscovery(credentials, { fetch: dcr.fetchImpl });
-    const oauth = new OAuthFlows({ source, credentials, clients: oauthClients({}, undefined, discovery.client) });
+    const oauth = new OAuthFlows({ db, credentials, clients: oauthClients({}, undefined, discovery.client) });
     const config = parseConfig({
       upstreams: [{ name: "jira", url: "https://mcp.example.com/v1/mcp", credentials: [{ owners: ["user:*"], kind: "oauth", discover: true }] }],
       rules: [{ upstreams: ["jira"], maxTier: "read" }],

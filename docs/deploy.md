@@ -2,7 +2,8 @@
 
 `scripts/deploy.ts` deploys switchboard to Azure Container Apps with the lowest cost: one container that sleeps
 when there are no requests, an embedded SQLite file that Litestream keeps in Blob Storage, and switchboard's own Key
-Vault for the secrets. No database server, nothing billed by the hour while it sleeps.
+Vault for the secrets. No database server, nothing billed by the hour while it sleeps. Optionally (profile field
+`store`, see "The store"), the database is a sqliteless database instead of the file.
 
 Switchboard deploys alone (platform ADR 0008, "each product deploys alone"): everything it runs on is in one resource
 group (`<resource-group>` below). That is the Container Apps environment, the managed
@@ -67,7 +68,7 @@ of OAuth client secrets (`clientSecretEnv`). Each one is a secret in switchboard
 
 Other fields: `prefix` (default `switchboard`), `appName`, `vaultName` (default: a name made from the prefix and a
 hash of the subscription and the resource group), `storageName` (see below), `minReplicas` (0 or 1), `syncInterval` (default `1s`), `auditDays`
-(default 90), `imageTag`, `webClientId`, `publicUrl`.
+(default 90), `imageTag`, `webClientId`, `publicUrl`, `store` (see "The store").
 
 `publicUrl` (flag `--public-url`): the public address of switchboard, an https origin such as a custom domain
 (`https://switchboard.example.com`). Default: the app's own address, `https://<appName>.<default domain of the
@@ -80,6 +81,28 @@ digits. Default: the module makes a name from the prefix and a hash of the resou
 resource group, so a deploy into a new resource group makes a new, empty storage account. To keep the data after an
 Azure resource move, set `storageName` (and `vaultName`) to the names of
 the moved account and vault. The account must be in the resource group and in the region of the profile.
+
+### The store
+
+The default store is the SQLite file on the container's disk, kept in Blob Storage by Litestream. The optional profile
+field `store` runs switchboard on a sqliteless database (Hrana, platform ADR 0017) instead:
+
+```json
+"store": { "url": "https://<host>/switchboard/" }
+```
+
+`store.url` must be an HTTPS URL with no credentials, query or fragment, and a path that names the database and ends
+with `/`. The store has no flag. The token is never in the profile (a `token` field is refused): the deploy reads it
+from the environment variable `SWITCHBOARD_DB_TOKEN` and stops with exit code 2, before any Azure call, when it is
+missing or empty. The deploy writes it to switchboard's vault as `db-token` (through a temporary file) on each deploy,
+and the app reads it as a Key Vault secret. The app then gets `SWITCHBOARD_DB_URL` and `SWITCHBOARD_DB_TOKEN` and no
+part of the file store: no `SWITCHBOARD_DB`, no replica or Litestream variables, no disk. The module makes no storage
+account, container or role on one; an existing storage account (of the file store) is not changed and not deleted, so
+a rollback to the file store uses it again. A profile without `store` deploys as before.
+
+To move a deployment from the file to sqliteless, and back, see the upgrade note in CHANGELOG.md (the release after
+0.15.0): stop switchboard, `litestream restore` the current database, `warden import` it into sqliteless, set
+`SWITCHBOARD_DB_TOKEN` and `store`, then deploy.
 
 An existing vault is used as it is: the deploy reads it (`az keyvault show`) and gives the module `createVault=false`,
 so the module only sets the roles. It stops when the vault is in another region or does not use Azure RBAC, and warns
@@ -173,6 +196,7 @@ The names in the vault:
 | `static-<env>` | A static secret. `<env>` is the variable name in lower case, `_` as `-`: `DOCS_MCP_TOKEN` is `static-docs-mcp-token` | The operator, before the deploy |
 | `mcp-tunnel-key` | The iroh secret key of the tunnel gateway (hex of 32 bytes), with `mcpHosts` | The deploy, once. Never again. |
 | `mcp-control-token` | The token of the hello check between the gateway and switchboard, with `mcpHosts` | The deploy, once |
+| `db-token` | The bearer token of the sqliteless database, with `store` (`SWITCHBOARD_DB_TOKEN`) | The deploy, on each deploy |
 | `managed-<name>` (secret) | A secret that an admin put in the admin area | Switchboard |
 | `managed-<name>` (key) | A private key (.pem) that an admin uploaded in the admin area | Switchboard |
 | Other keys | A GitHub App key that an operator imported with `az` | The operator |
@@ -265,6 +289,7 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 | `SWITCHBOARD_SEED_CONFIG` | yes | The seed configuration, JSON text |
 | `SWITCHBOARD_IDENTITIES` | yes, optional | The agent identities, in the format of Sand's `SAND_IDENTITIES` |
 | `SWITCHBOARD_APP_URL` | yes, optional | The app's address (`https://<host>`), for the dashboard registration when the deploy step gives none |
+| `SWITCHBOARD_DB_TOKEN` | yes, optional | The bearer token of the sqliteless database; required when the profile has `store` (see "The store"). Only the Deploy step gets it |
 | `PLATFORM_STATUS_KEY` | yes, optional | The platform dashboard: the key of switchboard's status endpoint (64 hexadecimal characters; keep it, so the endpoint ID does not change) |
 | `PLATFORM_DASHBOARD_IDS` | yes, optional | The platform dashboard: its endpoint ID (`endpointId` of its `GET /v1/version`) |
 | `PLATFORM_DASHBOARD_URL`, `PLATFORM_DASHBOARD_AUDIENCE` | yes, optional | The platform dashboard and its app ID URI: the release registers each deploy there |
@@ -382,6 +407,7 @@ an existing Container Apps environment and makes switchboard's own Key Vault:
 | `image`, `imageTag` | the image, such as `ghcr.io/nquandt/switchboard:v0.1.0` |
 | `vaultName` | switchboard's Key Vault, in this resource group. Empty: a generated name |
 | `storageName` | the storage account of the SQLite replica, in this resource group. Empty: a generated name |
+| `storeUrl` | the sqliteless database (profile `store.url`). Set: `SWITCHBOARD_DB_URL` and the vault secret `db-token` as `SWITCHBOARD_DB_TOKEN`; no storage account, file store variables or disk. Empty (default): the file store |
 | `createVault` | `true` (default): create the vault, or update it to the module's settings. `false`: the vault exists; only set the roles |
 | `seedConfig`, `staticSecrets` | the configuration seed (JSON text) and the variables of static credentials |
 | `publicUrl` | `SWITCHBOARD_PUBLIC_URL`. Empty: `https://<appName>.<default domain of the environment>` (read from `environmentId`) |
@@ -392,8 +418,8 @@ an existing Container Apps environment and makes switchboard's own Key Vault:
 | `mcpHostsGroup`, `mcpTunnelImage` | MCP hosts: the sandbox group (empty: off) and the image of the tunnel gateway (empty: `mcp-tunnel` of the release) |
 | `platformDashboardIds` | the platform dashboard's endpoint IDs (`PLATFORM_DASHBOARD_IDS`) |
 
-Outputs: `url`, `mcpUrl`, `fqdn`, `publicUrl`, `identityId`, `identityPrincipalId`, `identityClientId`, `storageName`, `vaultName`, `vaultUri`,
-`sandboxGroupName`.
+Outputs: `url`, `mcpUrl`, `fqdn`, `publicUrl`, `identityId`, `identityPrincipalId`, `identityClientId`, `storageName`
+(empty with `storeUrl`), `vaultName`, `vaultUri`, `sandboxGroupName`.
 No parameter is a secret. The container app always gets `SWITCHBOARD_SECRETS_VAULT`. The seal key and each static
 secret must be in the vault before the second step. Deploy it twice (`deployApp` false, then true): a new role takes
 time before the container app can use it.

@@ -1,0 +1,598 @@
+{
+  "files": {
+    "seed.json": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"credential\":{\"kind\":\"per-user\"}},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"credential\":{\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\"}}],\"rules\":[{\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\"}]}",
+    "identities.json": "{\"blueprints\":[],\"identities\":[{\"name\":\"release-bot\",\"blueprint\":\"b\",\"clientId\":\"66666666-7777-8888-9999-000000000000\",\"users\":[]}]}"
+  },
+  "ids": {
+    "environmentId": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env",
+    "image": "ghcr.io/nquandt/switchboard:v0.15.0",
+    "tag": "v0.15.0",
+    "tenantId": "tenant",
+    "createVault": false
+  },
+  "platform": {
+    "key": "abababababababababababababababababababababababababababababababab",
+    "dashboardIds": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "minimal": {
+    "profile": {
+      "subscription": "sub",
+      "resourceGroup": "rg-switchboard",
+      "entraApiClientId": "11111111-2222-3333-4444-555555555555",
+      "seedConfig": "seed.json",
+      "staticSecrets": [
+        "DOCS_MCP_TOKEN"
+      ]
+    },
+    "deployment": {
+      "subscription": "sub",
+      "resourceGroup": "rg-switchboard",
+      "location": "eastus2",
+      "prefix": "switchboard",
+      "appName": "switchboard",
+      "entraApiClientId": "11111111-2222-3333-4444-555555555555",
+      "sandAppId": null,
+      "webClientId": null,
+      "publicUrl": null,
+      "seedConfig": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}",
+      "vaultName": "switchboardkvfc44bdad",
+      "storageName": null,
+      "staticSecrets": [
+        "DOCS_MCP_TOKEN"
+      ],
+      "identities": "",
+      "upstreamIdentities": [],
+      "syncInterval": "1s",
+      "minReplicas": 0,
+      "auditDays": 90,
+      "imageTag": null,
+      "build": null,
+      "azureDevOpsSidecar": false,
+      "mcpHosts": null,
+      "dryRun": false
+    },
+    "base": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "eastus2"
+        },
+        "prefix": {
+          "value": "switchboard"
+        },
+        "appName": {
+          "value": "switchboard"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": false
+        },
+        "vaultName": {
+          "value": "switchboardkvfc44bdad"
+        },
+        "storageName": {
+          "value": ""
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": ""
+        },
+        "webClientId": {
+          "value": ""
+        },
+        "publicUrl": {
+          "value": ""
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": ""
+        },
+        "upstreamIdentityIds": {
+          "value": []
+        },
+        "syncInterval": {
+          "value": "1s"
+        },
+        "minReplicas": {
+          "value": 0
+        },
+        "auditDays": {
+          "value": 90
+        },
+        "azureDevOpsSidecar": {
+          "value": false
+        }
+      }
+    },
+    "app": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "eastus2"
+        },
+        "prefix": {
+          "value": "switchboard"
+        },
+        "appName": {
+          "value": "switchboard"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": true
+        },
+        "vaultName": {
+          "value": "switchboardkvfc44bdad"
+        },
+        "storageName": {
+          "value": ""
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": ""
+        },
+        "webClientId": {
+          "value": ""
+        },
+        "publicUrl": {
+          "value": ""
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": ""
+        },
+        "upstreamIdentityIds": {
+          "value": []
+        },
+        "syncInterval": {
+          "value": "1s"
+        },
+        "minReplicas": {
+          "value": 0
+        },
+        "auditDays": {
+          "value": 90
+        },
+        "azureDevOpsSidecar": {
+          "value": false
+        }
+      }
+    },
+    "appWithPlatform": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "eastus2"
+        },
+        "prefix": {
+          "value": "switchboard"
+        },
+        "appName": {
+          "value": "switchboard"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": true
+        },
+        "vaultName": {
+          "value": "switchboardkvfc44bdad"
+        },
+        "storageName": {
+          "value": ""
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": ""
+        },
+        "webClientId": {
+          "value": ""
+        },
+        "publicUrl": {
+          "value": ""
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": ""
+        },
+        "upstreamIdentityIds": {
+          "value": []
+        },
+        "syncInterval": {
+          "value": "1s"
+        },
+        "minReplicas": {
+          "value": 0
+        },
+        "auditDays": {
+          "value": 90
+        },
+        "azureDevOpsSidecar": {
+          "value": false
+        },
+        "platformDashboardIds": {
+          "value": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      }
+    }
+  },
+  "full": {
+    "profile": {
+      "subscription": "sub",
+      "resourceGroup": "rg-switchboard",
+      "location": "centralus",
+      "prefix": "sb-poc",
+      "appName": "sb-app",
+      "entraApiClientId": "11111111-2222-3333-4444-555555555555",
+      "sandAppId": "66666666-7777-8888-9999-000000000000",
+      "webClientId": "77777777-8888-9999-0000-111111111111",
+      "publicUrl": "https://switchboard.example.com",
+      "seedConfig": "seed.json",
+      "staticSecrets": [
+        "DOCS_MCP_TOKEN"
+      ],
+      "identities": "identities.json",
+      "upstreamIdentities": [
+        "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id"
+      ],
+      "vaultName": "sbpockv12345678",
+      "storageName": "sbpocst12345",
+      "azureDevOpsSidecar": true,
+      "mcpHosts": true,
+      "syncInterval": "5s",
+      "minReplicas": 1,
+      "auditDays": 30,
+      "imageTag": "v0.15.0"
+    },
+    "deployment": {
+      "subscription": "sub",
+      "resourceGroup": "rg-switchboard",
+      "location": "centralus",
+      "prefix": "sb-poc",
+      "appName": "sb-app",
+      "entraApiClientId": "11111111-2222-3333-4444-555555555555",
+      "sandAppId": "66666666-7777-8888-9999-000000000000",
+      "webClientId": "77777777-8888-9999-0000-111111111111",
+      "publicUrl": "https://switchboard.example.com",
+      "seedConfig": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}",
+      "vaultName": "sbpockv12345678",
+      "storageName": "sbpocst12345",
+      "staticSecrets": [
+        "DOCS_MCP_TOKEN"
+      ],
+      "identities": "[{\"name\":\"release-bot\",\"clientId\":\"66666666-7777-8888-9999-000000000000\"}]",
+      "upstreamIdentities": [
+        "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id"
+      ],
+      "syncInterval": "5s",
+      "minReplicas": 1,
+      "auditDays": 30,
+      "imageTag": "v0.15.0",
+      "build": null,
+      "azureDevOpsSidecar": true,
+      "mcpHosts": {
+        "group": "sb-poc-hosts"
+      },
+      "dryRun": false
+    },
+    "base": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "centralus"
+        },
+        "prefix": {
+          "value": "sb-poc"
+        },
+        "appName": {
+          "value": "sb-app"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": false
+        },
+        "vaultName": {
+          "value": "sbpockv12345678"
+        },
+        "storageName": {
+          "value": "sbpocst12345"
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": "66666666-7777-8888-9999-000000000000"
+        },
+        "webClientId": {
+          "value": "77777777-8888-9999-0000-111111111111"
+        },
+        "publicUrl": {
+          "value": "https://switchboard.example.com"
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": "[{\"name\":\"release-bot\",\"clientId\":\"66666666-7777-8888-9999-000000000000\"}]"
+        },
+        "upstreamIdentityIds": {
+          "value": [
+            "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id"
+          ]
+        },
+        "syncInterval": {
+          "value": "5s"
+        },
+        "minReplicas": {
+          "value": 1
+        },
+        "auditDays": {
+          "value": 30
+        },
+        "azureDevOpsSidecar": {
+          "value": true
+        },
+        "mcpHostsGroup": {
+          "value": "sb-poc-hosts"
+        }
+      }
+    },
+    "app": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "centralus"
+        },
+        "prefix": {
+          "value": "sb-poc"
+        },
+        "appName": {
+          "value": "sb-app"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": true
+        },
+        "vaultName": {
+          "value": "sbpockv12345678"
+        },
+        "storageName": {
+          "value": "sbpocst12345"
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": "66666666-7777-8888-9999-000000000000"
+        },
+        "webClientId": {
+          "value": "77777777-8888-9999-0000-111111111111"
+        },
+        "publicUrl": {
+          "value": "https://switchboard.example.com"
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": "[{\"name\":\"release-bot\",\"clientId\":\"66666666-7777-8888-9999-000000000000\"}]"
+        },
+        "upstreamIdentityIds": {
+          "value": [
+            "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id"
+          ]
+        },
+        "syncInterval": {
+          "value": "5s"
+        },
+        "minReplicas": {
+          "value": 1
+        },
+        "auditDays": {
+          "value": 30
+        },
+        "azureDevOpsSidecar": {
+          "value": true
+        },
+        "mcpHostsGroup": {
+          "value": "sb-poc-hosts"
+        }
+      }
+    },
+    "appWithPlatform": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "location": {
+          "value": "centralus"
+        },
+        "prefix": {
+          "value": "sb-poc"
+        },
+        "appName": {
+          "value": "sb-app"
+        },
+        "environmentId": {
+          "value": "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.App/managedEnvironments/switchboard-env"
+        },
+        "image": {
+          "value": "ghcr.io/nquandt/switchboard:v0.15.0"
+        },
+        "imageTag": {
+          "value": "v0.15.0"
+        },
+        "deployApp": {
+          "value": true
+        },
+        "vaultName": {
+          "value": "sbpockv12345678"
+        },
+        "storageName": {
+          "value": "sbpocst12345"
+        },
+        "createVault": {
+          "value": false
+        },
+        "tenantId": {
+          "value": "tenant"
+        },
+        "entraApiClientId": {
+          "value": "11111111-2222-3333-4444-555555555555"
+        },
+        "sandAppId": {
+          "value": "66666666-7777-8888-9999-000000000000"
+        },
+        "webClientId": {
+          "value": "77777777-8888-9999-0000-111111111111"
+        },
+        "publicUrl": {
+          "value": "https://switchboard.example.com"
+        },
+        "seedConfig": {
+          "value": "{\"upstreams\":[{\"name\":\"github\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"per-user\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]},{\"name\":\"docs\",\"url\":\"https://docs.example.com/mcp\",\"tiers\":{},\"timeoutMs\":60000,\"credentials\":[{\"owners\":[\"*\"],\"kind\":\"static\",\"env\":\"DOCS_MCP_TOKEN\",\"header\":\"authorization\",\"scheme\":\"Bearer\"}]}],\"rules\":[{\"match\":{},\"upstreams\":[\"github\",\"docs\"],\"maxTier\":\"read\",\"denyTools\":[],\"arguments\":[]}],\"profiles\":{}}"
+        },
+        "staticSecrets": {
+          "value": [
+            "DOCS_MCP_TOKEN"
+          ]
+        },
+        "identities": {
+          "value": "[{\"name\":\"release-bot\",\"clientId\":\"66666666-7777-8888-9999-000000000000\"}]"
+        },
+        "upstreamIdentityIds": {
+          "value": [
+            "/subscriptions/sub/resourceGroups/rg-switchboard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ado-id"
+          ]
+        },
+        "syncInterval": {
+          "value": "5s"
+        },
+        "minReplicas": {
+          "value": 1
+        },
+        "auditDays": {
+          "value": 30
+        },
+        "azureDevOpsSidecar": {
+          "value": true
+        },
+        "mcpHostsGroup": {
+          "value": "sb-poc-hosts"
+        },
+        "platformDashboardIds": {
+          "value": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      }
+    }
+  }
+}

@@ -260,6 +260,17 @@ pinned by `bun.lock`; Dependabot proposes upgrades, and CI runs the end-to-end t
   - Locally, with no vault, admin-managed secrets are sealed in SQLite, and there are no managed keys.
   - Static upstream secrets can use environment variables from Key Vault or names in the managed secret store.
 
+**The second store: sqliteless.** With `SWITCHBOARD_DB_URL` and `SWITCHBOARD_DB_TOKEN`, switchboard keeps the same
+tables in a sqliteless database over Hrana (platform ADR 0017; `src/db-libsql.ts`, `@libsql/client/web`). Then
+there is no file, no Litestream and no writer handoff: the database service keeps the data, and the deploy gives the
+app no disk. The URL together with `SWITCHBOARD_DB` or `SWITCHBOARD_REPLICA_ACCOUNT` is refused at the start. Both
+stores have one async interface (`src/db.ts`, `Db`: `all`, `get`, `run`, `batch`): no interactive transaction, so a
+change is one statement (an upsert, `INSERT ... SELECT ... WHERE`, `DELETE ... RETURNING`) or one batch, one round
+trip to a remote database. The migrations run at the start in one batch, as for the file. A database that is not
+there for a moment (a restart of sqliteless, a reset connection, a 502/503/504 of its gateway) is an
+`UnavailableError`: the request gets 503 with `Retry-After`. The writes of one process go one at a time (a lock in
+the process); the store still assumes one replica (`maxReplicas: 1`), as the file store.
+
 Costs at rest are storage and Key Vault operations only. The price of scale to zero is a cold start: the first call
 after a sleep waits for the container and the restore of the SQLite file (seconds). Sand's relay waits up to 60 s,
 and harnesses retry MCP connections, so this is acceptable for now; `minReplicas: 1` removes it later.

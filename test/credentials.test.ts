@@ -7,10 +7,15 @@ import { CredentialMissing, MemoryCredentialStore } from "../src/credentials.ts"
 import { Gateway } from "../src/gateway.ts";
 import { OAuthFlows } from "../src/oauth.ts";
 import { explainGrants, toolGrant } from "../src/policy.ts";
-import { fileSource } from "../src/db.ts";
+
 import { entraOAuthClients, ManagedIdentity, TokenBroker, TokenError } from "../src/tokens.ts";
 import { renderPreset } from "../src/presets.ts";
 import { fakeUpstream, type FakeUpstream } from "./fake-upstream.ts";
+import { SqliteDb } from "../src/db.ts";
+import { openTestDb } from "./test-db.ts";
+
+/** The database of OAuth flows that a test never starts: always a memory database, so it does not take the place of the test database. */
+const unusedDb = () => SqliteDb.open(":memory:");
 
 const person: Caller = { owner: "user:u1", userId: "u1", interface: "direct", attributes: { interface: "direct", owner: "user:u1" }, profile: null, requestId: null };
 const agent = (extra: Partial<Caller> = {}): Caller => ({
@@ -161,7 +166,7 @@ describe("entra", async () => {
     upstreams: [{ name: "ado", url: "https://ado.example.com/mcp", credential: { kind: "entra", resource: "499b84ac-1321-427f-aa17-267ca6975798" } }],
   }).upstreams[0]!;
   const entry = upstream.credentials[0]!;
-  const source = fileSource(":memory:");
+  const db = openTestDb();
   const store = new MemoryCredentialStore();
   const requests: URLSearchParams[] = [];
   const fakeFetch = async (_url: string, init?: RequestInit) => {
@@ -171,7 +176,7 @@ describe("entra", async () => {
     return Response.json({ access_token: `obo-${requests.length}`, expires_in: 3600 });
   };
   const settings = { tenantId: "tenant", clientId: "switchboard-api", clientAuth: async () => ({ client_secret: "s" }) };
-  const oauth = new OAuthFlows({ source, credentials: store, clients: entraOAuthClients(settings) });
+  const oauth = new OAuthFlows({ db, credentials: store, clients: entraOAuthClients(settings) });
   const broker = new TokenBroker({ oauth, entra: settings, keys, fetch: fakeFetch });
   const resource = "499b84ac-1321-427f-aa17-267ca6975798";
 
@@ -273,7 +278,7 @@ describe("github-app", async () => {
   const asked: { url: string; jwt: string; body: unknown }[] = [];
   let now = Date.parse("2026-12-01T00:00:00Z");
   const broker = new TokenBroker({
-    oauth: new OAuthFlows({ source: fileSource(":memory:"), credentials: new MemoryCredentialStore() }),
+    oauth: new OAuthFlows({ db: unusedDb(), credentials: new MemoryCredentialStore() }),
     signer: async (_keyUrl, data) => new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey as CryptoKey, new Uint8Array(data))),
     fetch: async (url, init) => {
       const jwt = String((init?.headers as Record<string, string>).authorization).replace("Bearer ", "");
@@ -330,7 +335,7 @@ describe("managed-identity", () => {
     };
     const identities = new Map<string, ManagedIdentity>();
     const broker = new TokenBroker({
-      oauth: new OAuthFlows({ source: fileSource(":memory:"), credentials: new MemoryCredentialStore() }),
+      oauth: new OAuthFlows({ db: unusedDb(), credentials: new MemoryCredentialStore() }),
       managedIdentity: (clientId) => identities.get(clientId) ?? identities.set(clientId, new ManagedIdentity("http://identity.local/msi/token", "secret", clientId, fetchImpl, () => now)).get(clientId)!,
     });
     expect(await broker.accessToken(agent(), upstream, entry)).toBe("mi_1");
@@ -343,7 +348,7 @@ describe("managed-identity", () => {
   });
 
   test("no managed identity in the container, or one that gives no token: no credential, with the reason", async () => {
-    const oauth = new OAuthFlows({ source: fileSource(":memory:"), credentials: new MemoryCredentialStore() });
+    const oauth = new OAuthFlows({ db: unusedDb(), credentials: new MemoryCredentialStore() });
     const none = new TokenBroker({ oauth });
     await expect(none.accessToken(agent(), upstream, entry)).rejects.toThrow("no managed identity");
     const refused = new TokenBroker({

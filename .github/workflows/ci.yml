@@ -40,6 +40,45 @@ jobs:
           chmod +x "$RUNNER_TEMP/bicep"
           "$RUNNER_TEMP/bicep" build infra/switchboard.bicep --stdout > /dev/null
 
+  # The store tests against a real sqliteless (Hrana) with Azurite, as Orchestra's job: test/test-db.ts runs the
+  # database tests on it when SWITCHBOARD_TEST_SQLITELESS_URL is set. The image is pinned to a commit of sqliteless.
+  test-sqliteless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      # Listed first: sqliteless restores from Blob at its start. The default command serves Blob on 0.0.0.0:10000; a
+      # service container takes no command, so the API version check is off by its variable (compose: --skipApiVersionCheck).
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite
+        env:
+          AZURITE_SKIP_API_VERSION_CHECK: "true"
+      sqliteless:
+        image: ghcr.io/nquandt/sqliteless:sha-f455684
+        ports:
+          - 7775:7775
+        env:
+          # Azurite's well-known development account (public, local only).
+          AZURE_STORAGE_ACCOUNT: devstoreaccount1
+          AZURE_STORAGE_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+          AZURE_BLOB_ENDPOINT: http://azurite:10000/devstoreaccount1
+          WARDEN_CONTAINER: sqliteless
+          WARDEN_PREFIX: db/local/app
+          SQLITELESS_DB: app
+          SQLITELESS_OPEN: "true"
+    env:
+      SWITCHBOARD_TEST_SQLITELESS_URL: http://localhost:7775/app/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tool versions come from mise.toml, as the job test.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - run: bun install --frozen-lockfile
+      # The image has no shell for a health check: wait here until the database answers (at most 60 s), then test.
+      - name: Wait for sqliteless
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors --output /dev/null "${SWITCHBOARD_TEST_SQLITELESS_URL}v2"
+      - run: bun test
+
   # The tunnel (mcp-tunnel: the gateway sidecar and the MCP host). Before this job, only a release built it. Not a
   # required check: the ruleset requires `test`. Rust: the stable toolchain of the runner (the images use rust:1-alpine).
   tunnel:

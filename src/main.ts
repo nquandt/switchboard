@@ -8,7 +8,8 @@ import pkg from "../package.json" with { type: "json" };
 import { LogAuditSink, TeeAuditSink } from "./audit.ts";
 import { Authenticators, DevAuth, EntraAgentAuth, EntraUserAuth, parseIdentities, SandRelayAuth, USER_SCOPE, type Authenticator } from "./auth.ts";
 import { loadConfig, parseConfig, type Config } from "./config.ts";
-import { fileSource, openSqliteFile, Writer, type DbSource } from "./db.ts";
+import { migrateDb, openSqliteFile, SqliteDb, type Db } from "./db.ts";
+import { LibsqlDb } from "./db-libsql.ts";
 import { Gateway } from "./gateway.ts";
 import { AzureSandboxApi, controlHandler, HostStore, Hosts, managedIdentityCredential } from "./hosts.ts";
 import { OAuthDiscovery } from "./discovery.ts";
@@ -16,7 +17,7 @@ import { OAuthFlows, oauthClients } from "./oauth.ts";
 import { entraClientAuth, entraOAuthClients, keyVaultSigner, ManagedIdentity, TokenBroker, type EntraClientSettings } from "./tokens.ts";
 import { BlobLock, Handoff, LitestreamReplica } from "./handoff/index.ts";
 import { Sealer } from "./seal.ts";
-import { publicUrlFrom, waitUntilReady } from "./startup.ts";
+import { publicUrlFrom, storeFrom, waitUntilReady, type StoreSettings } from "./startup.ts";
 import { router, type ProtectedResource, type WebOptions } from "./server.ts";
 import { KeyVaultKeyStore, type KeyStore } from "./keys.ts";
 import { startPlatformStatus } from "./platform.ts";
@@ -25,53 +26,58 @@ import { ConfigStore, SqliteAuditSink, SqliteCredentialStore } from "./store.ts"
 
 const env = process.env;
 const dev = env.SWITCHBOARD_DEV_AUTH === "1";
-// The public address: required outside the development mode, checked before anything else starts.
+// The public address and the store: checked before anything else starts.
 let publicUrl: string | null;
+let store: StoreSettings;
 try {
   publicUrl = publicUrlFrom(env, dev);
+  store = storeFrom(env, dev);
 } catch (error) {
   console.error(`switchboard does not start: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
 
-// The database. With a replica account (a deploy): Litestream in Blob Storage and the one-writer handoff.
-const dbPath = env.SWITCHBOARD_DB ?? "switchboard.db";
-let source: DbSource;
+// The database. sqliteless (SWITCHBOARD_DB_URL): a Hrana client, and nothing of the file store: no file, no
+// Litestream, no lease. Else the file; with a replica account (a deploy), Litestream in Blob Storage and the one-writer
+// handoff.
+let db: Db;
 let handoff: Handoff<Database> | undefined;
-if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
-if (env.SWITCHBOARD_REPLICA_ACCOUNT) {
-  const replica = {
-    account: env.SWITCHBOARD_REPLICA_ACCOUNT,
-    container: env.SWITCHBOARD_REPLICA_CONTAINER ?? "sqlite",
-    path: env.SWITCHBOARD_REPLICA_PATH ?? "switchboard",
-    syncInterval: env.SWITCHBOARD_REPLICA_SYNC_INTERVAL ?? "1s",
-  };
-  const started = new Handoff<Database>({
-    lock: new BlobLock(replica),
-    replica: new LitestreamReplica(replica),
-    path: dbPath,
-    // Only the writer runs this, so only one process makes or changes the tables.
-    openWriter: openSqliteFile,
-  });
-  await started.start();
-  // A new deploy has no copy yet: wait for the lease (the writer) before the configuration is read (startup.ts).
-  await waitUntilReady(started);
-  handoff = started;
-  source = { read: () => started.read(), write: () => started.write(), close: () => void started.close() };
+if (store.kind === "sqliteless") {
+  const remote = LibsqlDb.open(store);
+  // The migrations run here, as for a plain file; the database service keeps the data.
+  await migrateDb(remote);
+  db = remote;
 } else {
-  source = fileSource(dbPath);
+  if (store.path !== ":memory:") mkdirSync(dirname(store.path), { recursive: true });
+  if (store.replica) {
+    const replica = store.replica;
+    const started = new Handoff<Database>({
+      lock: new BlobLock(replica),
+      replica: new LitestreamReplica(replica),
+      path: store.path,
+      // Only the writer runs this, so only one process makes or changes the tables.
+      openWriter: openSqliteFile,
+    });
+    await started.start();
+    // A new deploy has no copy yet: wait for the lease (the writer) before the configuration is read (startup.ts).
+    await waitUntilReady(started);
+    handoff = started;
+    db = new SqliteDb(() => started.read(), () => started.write(), () => void started.close());
+  } else {
+    db = SqliteDb.open(store.path);
+  }
 }
-const writer = new Writer(source);
 
 // The configuration: the database, or on the first start the seed (SWITCHBOARD_CONFIG_JSON, else the file).
-const configs = new ConfigStore(source, writer);
+const configs = new ConfigStore(db);
 const seed = (): Config => {
   if (env.SWITCHBOARD_CONFIG_JSON) return parseConfig(JSON.parse(env.SWITCHBOARD_CONFIG_JSON));
   throw new Error("the database has no configuration: set SWITCHBOARD_CONFIG_JSON or SWITCHBOARD_CONFIG (a file)");
 };
 let config: Config;
-if (configs.current()) {
-  config = configs.current()!;
+const stored = await configs.current();
+if (stored) {
+  config = stored;
 } else if (!env.SWITCHBOARD_CONFIG_JSON) {
   const file = await loadConfig(env.SWITCHBOARD_CONFIG ?? "switchboard.json");
   config = await configs.currentOrSeed(() => file);
@@ -86,8 +92,8 @@ if (!sealKey) {
   console.error("SWITCHBOARD_SEAL_KEY is not set: a key for this run only. Stored credentials will not open after a restart.");
 }
 const sealer = await Sealer.fromBase64(sealKey);
-const credentials = new SqliteCredentialStore(source, sealer, undefined, writer);
-const auditStore = new SqliteAuditSink(source, undefined, writer);
+const credentials = new SqliteCredentialStore(db, sealer);
+const auditStore = new SqliteAuditSink(db);
 const auditDays = Number(env.SWITCHBOARD_AUDIT_DAYS ?? 90);
 const prune = () =>
   auditStore
@@ -112,7 +118,7 @@ if (env.SWITCHBOARD_SECRETS_VAULT) {
   secrets = new KeyVaultSecretStore(env.SWITCHBOARD_SECRETS_VAULT, managedIdentity);
   keys = new KeyVaultKeyStore(env.SWITCHBOARD_SECRETS_VAULT, managedIdentity);
 } else {
-  secrets = new SealedSecretStore(source, sealer, undefined, writer);
+  secrets = new SealedSecretStore(db, sealer);
 }
 let entraClient: EntraClientSettings | null = null;
 let protectedResource: ProtectedResource | undefined;
@@ -147,8 +153,7 @@ const builtWeb = join(import.meta.dir, "..", "web", "dist");
 const webDir = env.SWITCHBOARD_WEB_DIR ?? (existsSync(join(builtWeb, "index.html")) ? builtWeb : null);
 const discovery = new OAuthDiscovery(credentials);
 const oauth = new OAuthFlows({
-  source,
-  writer,
+  db,
   credentials,
   clients: oauthClients(env, entraClient ? entraOAuthClients(entraClient) : undefined, discovery.client, secrets),
   secrets,
@@ -166,7 +171,7 @@ if (env.SWITCHBOARD_MCP_GATEWAY) {
   const credential = managedIdentity
     ? managedIdentityCredential(managedIdentity)
     : new (await import("@azure/identity")).DefaultAzureCredential();
-  hosts = new Hosts({ store: new HostStore(source, writer), sandboxes: new AzureSandboxApi(credential), gatewayUrl: env.SWITCHBOARD_MCP_GATEWAY });
+  hosts = new Hosts({ store: new HostStore(db), sandboxes: new AzureSandboxApi(credential), gatewayUrl: env.SWITCHBOARD_MCP_GATEWAY });
   const control = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(env.SWITCHBOARD_CONTROL_PORT ?? 8093),
@@ -176,13 +181,13 @@ if (env.SWITCHBOARD_MCP_GATEWAY) {
 }
 const gateway = new Gateway({ config, credentials, tokens, audit: new TeeAuditSink([auditStore, new LogAuditSink()]), secrets, ...(hosts ? { hosts } : {}) });
 // A change from the admin API is served at once; this picks up a change that another revision made (during a deploy).
-let loadedVersion = configs.latestId();
-setInterval(() => {
+let loadedVersion = await configs.latestId();
+setInterval(async () => {
   try {
-    const id = configs.latestId();
+    const id = await configs.latestId();
     if (id === loadedVersion) return;
+    const latest = await configs.current();
     loadedVersion = id;
-    const latest = configs.current();
     if (latest) gateway.reload(latest);
   } catch (error) {
     console.error(`config: the reload failed: ${error instanceof Error ? error.message : "unknown error"}`);
@@ -212,7 +217,7 @@ const server = Bun.serve({
 });
 console.error(
   `switchboard ${pkg.version} on :${server.port}: ${config.upstreams.length} upstream(s), interfaces ${adapters.map((a) => a.name).join(", ")}, ` +
-    `database ${handoff ? "sqlite with a copy in Blob Storage" : dbPath}`,
+    `database ${store.kind === "sqliteless" ? "sqliteless (Hrana)" : handoff ? "sqlite with a copy in Blob Storage" : store.path}`,
 );
 
 // The platform dashboard's status endpoint (platform ADR 0009). Optional: off without PLATFORM_STATUS_KEY and
@@ -232,7 +237,7 @@ const stop = async () => {
   await handoff?.release().catch(() => {});
   await platformStatus.close();
   server.stop();
-  source.close();
+  await db.close().catch(() => {});
   process.exit(0);
 };
 process.on("SIGTERM", () => void stop());

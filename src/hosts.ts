@@ -18,7 +18,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { SandboxHostConfig, UpstreamConfig } from "./config.ts";
-import { Writer, type DbSource } from "./db.ts";
+import type { Db } from "./db.ts";
 import type { ManagedIdentity } from "./tokens.ts";
 import type { Fetch, UpstreamTool } from "./upstream.ts";
 
@@ -51,76 +51,73 @@ const rowOf = (row: Row): HostRow => ({
 
 export class HostStore {
   constructor(
-    private readonly source: DbSource,
-    private readonly writer = new Writer(source),
+    private readonly db: Db,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  get(name: string): HostRow | null {
-    const row = this.source.read().query("SELECT * FROM mcp_hosts WHERE name = ?").get(name) as Row | null;
+  async get(name: string): Promise<HostRow | null> {
+    const row = await this.db.get<Row>("SELECT * FROM mcp_hosts WHERE name = ?", name);
     return row ? rowOf(row) : null;
   }
 
   /** A new sandbox for this host: a new join token, no sandbox yet, no pinned endpoint. */
   async start(name: string, upstream: string, owner: string, joinTokenHash: string): Promise<void> {
     const at = this.now().toISOString();
-    await this.writer.run((db) =>
-      db
-        .query(
-          `INSERT INTO mcp_hosts (name, upstream, owner, sandbox_id, join_token_hash, endpoint_id, created_at, updated_at)
-           VALUES (?, ?, ?, NULL, ?, NULL, ?, ?)
-           ON CONFLICT (name) DO UPDATE SET sandbox_id = NULL, join_token_hash = excluded.join_token_hash,
-             endpoint_id = NULL, updated_at = excluded.updated_at`,
-        )
-        .run(name, upstream, owner, joinTokenHash, at, at),
+    await this.db.run(
+      `INSERT INTO mcp_hosts (name, upstream, owner, sandbox_id, join_token_hash, endpoint_id, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, ?, NULL, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET sandbox_id = NULL, join_token_hash = excluded.join_token_hash,
+         endpoint_id = NULL, updated_at = excluded.updated_at`,
+      name,
+      upstream,
+      owner,
+      joinTokenHash,
+      at,
+      at,
     );
   }
 
   async setSandbox(name: string, sandboxId: string): Promise<void> {
-    await this.writer.run((db) =>
-      db.query("UPDATE mcp_hosts SET sandbox_id = ?, updated_at = ? WHERE name = ?").run(sandboxId, this.now().toISOString(), name),
-    );
+    await this.db.run("UPDATE mcp_hosts SET sandbox_id = ?, updated_at = ? WHERE name = ?", sandboxId, this.now().toISOString(), name);
   }
 
   /** The stored tool list of this upstream, when it was stored for this version of its configuration. */
-  tools(upstream: string, version: string): UpstreamTool[] | null {
-    const row = this.source.read().query("SELECT version, tools FROM mcp_host_tools WHERE upstream = ?").get(upstream) as
-      | { version: string; tools: string }
-      | null;
+  async tools(upstream: string, version: string): Promise<UpstreamTool[] | null> {
+    const row = await this.db.get<{ version: string; tools: string }>("SELECT version, tools FROM mcp_host_tools WHERE upstream = ?", upstream);
     if (!row || row.version !== version) return null;
     return JSON.parse(row.tools) as UpstreamTool[];
   }
 
-  /** Store the tool list of this upstream (a host answered tools/list). No write when it did not change. */
+  /**
+   * Store the tool list of this upstream (a host answered tools/list). No write when it did not change: one statement,
+   * whose upsert changes no row when the stored list is the same.
+   */
   async setTools(upstream: string, version: string, tools: UpstreamTool[]): Promise<boolean> {
     const json = JSON.stringify(tools);
-    const row = this.source.read().query("SELECT version, tools FROM mcp_host_tools WHERE upstream = ?").get(upstream) as
-      | { version: string; tools: string }
-      | null;
-    if (row && row.version === version && row.tools === json) return false;
     const at = this.now().toISOString();
-    await this.writer.run((db) =>
-      db
-        .query(
-          `INSERT INTO mcp_host_tools (upstream, version, tools, updated_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (upstream) DO UPDATE SET version = excluded.version, tools = excluded.tools, updated_at = excluded.updated_at`,
-        )
-        .run(upstream, version, json, at),
+    const result = await this.db.run(
+      `INSERT INTO mcp_host_tools (upstream, version, tools, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (upstream) DO UPDATE SET version = excluded.version, tools = excluded.tools, updated_at = excluded.updated_at
+       WHERE mcp_host_tools.version IS NOT excluded.version OR mcp_host_tools.tools IS NOT excluded.tools`,
+      upstream,
+      version,
+      json,
+      at,
     );
-    return true;
+    return result.changes > 0;
   }
 
   /** Pin the endpoint ID when none is pinned and the join token matches; the token is then used up. */
   async pin(name: string, joinTokenHash: string, endpointId: string): Promise<boolean> {
-    return this.writer.run((db) => {
-      const result = db
-        .query(
-          `UPDATE mcp_hosts SET endpoint_id = ?, join_token_hash = NULL, updated_at = ?
-           WHERE name = ? AND endpoint_id IS NULL AND join_token_hash = ?`,
-        )
-        .run(endpointId, this.now().toISOString(), name, joinTokenHash);
-      return result.changes === 1;
-    });
+    const result = await this.db.run(
+      `UPDATE mcp_hosts SET endpoint_id = ?, join_token_hash = NULL, updated_at = ?
+       WHERE name = ? AND endpoint_id IS NULL AND join_token_hash = ?`,
+      endpointId,
+      this.now().toISOString(),
+      name,
+      joinTokenHash,
+    );
+    return result.changes === 1;
   }
 }
 
@@ -255,9 +252,9 @@ export class Hosts {
   }
 
   /** The last tool list a host of this upstream gave, for this configuration; null when there is none (or it fails). */
-  storedTools(upstream: UpstreamConfig): UpstreamTool[] | null {
+  async storedTools(upstream: UpstreamConfig): Promise<UpstreamTool[] | null> {
     try {
-      return this.options.store.tools(upstream.name, Hosts.toolsVersion(upstream));
+      return await this.options.store.tools(upstream.name, Hosts.toolsVersion(upstream));
     } catch (error) {
       this.log(`hosts: the stored tools of ${upstream.name} could not be read: ${error instanceof Error ? error.message : "unknown error"}`);
       return null;
@@ -327,7 +324,7 @@ export class Hosts {
     const host = upstream.host;
     if (!host) throw new HostError(`upstream ${upstream.name} has no host`);
     if (await this.connected(name)) return;
-    const row = this.options.store.get(name);
+    const row = await this.options.store.get(name);
     let made = false;
     if (row?.sandboxId && (await this.options.sandboxes.resume(host, row.sandboxId)) === "running") {
       this.log(`hosts: resumed ${name} (${upstream.name})`);
@@ -357,7 +354,7 @@ export class Hosts {
 
   /** The hello check for the gateway: a known host, and the pinned endpoint ID or the one-time join token. */
   async hello(hello: Hello): Promise<boolean> {
-    const row = this.options.store.get(hello.name);
+    const row = await this.options.store.get(hello.name);
     if (!row) return false;
     if (row.endpointId) return row.endpointId === hello.endpointId;
     if (!hello.joinToken || !row.joinTokenHash) return false;

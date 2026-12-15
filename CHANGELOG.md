@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+Read [docs/upgrades/unreleased.md](docs/upgrades/unreleased.md) before the deploy.
+
+- A second store: sqliteless over Hrana (platform ADR 0017), selected by `SWITCHBOARD_DB_URL` and
+  `SWITCHBOARD_DB_TOKEN` (README, "Configuration"; docs/design.md, "Stack"). The SQLite file with Litestream stays the
+  default and does not change. With the URL, switchboard opens no file and starts no Litestream and no writer
+  handoff; it refuses to start when `SWITCHBOARD_DB` or `SWITCHBOARD_REPLICA_ACCOUNT` is also set. Every database call
+  is async now; a change is one statement or one batch (one round trip), never an interactive transaction.
+- A database that is not there for a moment (sqliteless restarts, a reset or refused connection, a 502/503/504 of its
+  gateway, and the handoff's `UnavailableError`) answers 503 with `Retry-After`. Before, the handoff's error was a 500.
+- The deploy can run switchboard on sqliteless: the optional profile field `store: { "url": "https://<host>/<db>/" }`
+  (HTTPS, no credentials, query or fragment, a path that ends with `/`). The token is never in the profile (a `token`
+  field is refused): the deploy reads it from the environment variable `SWITCHBOARD_DB_TOKEN` (the release workflow:
+  the secret `SWITCHBOARD_DB_TOKEN` of the environment, for the Deploy step only), stops with exit code 2 when it is
+  missing, and writes it to switchboard's vault as `db-token`. The app then gets `SWITCHBOARD_DB_URL` and the token as
+  a Key Vault secret, and no part of the file store (no `SWITCHBOARD_DB`, no Litestream or replica variables, no
+  disk); the module makes no storage account and no role on one. An existing storage account stays, not used, for a
+  rollback. A profile without `store` deploys as before: a test compares the deploy's output with a baseline written
+  by the previous deploy (`test/fixtures/deploy-file-store.json`).
+
+  Upgrade note, to move a deployment from the file to sqliteless:
+
+  1. Stop switchboard, so that nothing writes (for example, deactivate its active revision). The writer does its last
+     sync to Blob Storage at the stop.
+  2. Get the current database: `litestream restore -o switchboard.db abs://<storage account>@sqlite/switchboard` (a
+     sign-in with read access to the storage account).
+  3. Import it into the switchboard database of sqliteless with `warden import` (the sqliteless README has the
+     arguments).
+  4. Set the secret `SWITCHBOARD_DB_TOKEN` (the bearer token of that database) in the environment of the deploy, and
+     add `"store": { "url": "https://<host>/switchboard/" }` to the profile (`SWITCHBOARD_DEPLOY_PROFILE`).
+  5. Deploy (the release workflow, or `SWITCHBOARD_DB_TOKEN=... bun scripts/deploy.ts --config <profile.json>
+     --image-tag v<version>`). The new revision has no disk and no Litestream; check `GET /healthz`.
+
+  To go back: remove `store` from the profile and deploy. The file store then restores its last copy from Blob
+  Storage: the writes made on sqliteless are not in it.
+- CI: a job `test-sqliteless` runs the tests against a real sqliteless (`ghcr.io/nquandt/sqliteless:sha-f455684`)
+  with Azurite, as Orchestra's job. `SWITCHBOARD_TEST_SQLITELESS_URL` selects it for a local run (test/test-db.ts).
+- `@libsql/client` 0.18.0 (the Hrana client, `@libsql/client/web`).
+
 ## 0.15.0
 
 Grants with an expiry, caller facts to upstreams, the kill switch of an upstream, a connect link in

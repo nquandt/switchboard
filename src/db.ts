@@ -1,10 +1,16 @@
 /**
- * The database of switchboard: one embedded SQLite file (`bun:sqlite`). In a deploy, Litestream keeps the file in
- * Blob Storage and a blob lease selects the one writer (src/handoff, docs/design.md "Stack"). Each migration runs
- * once, by `user_version`, and only on the writer.
+ * The database of switchboard, SQLite in one of two stores:
  *
- * The stores use a `DbSource`: reads from `read()` (on a replica that is not the writer, the read-only copy in Blob
- * Storage), writes from `write()` (which waits for the writer role), one write at a time.
+ * - A file (`bun:sqlite`), the default. In a deploy, Litestream keeps the file in Blob Storage and a blob lease selects
+ *   the one writer (src/handoff, docs/design.md "Stack"). Each migration runs once, by `user_version`, and only on the
+ *   writer.
+ * - sqliteless (db-libsql.ts): a remote SQLite database over Hrana, selected by SWITCHBOARD_DB_URL. The lease, the
+ *   restore and Litestream run in the database service, not in this process.
+ *
+ * The stores use a `Db`. Every call is async, because a remote store is a network round trip. There is no interactive
+ * transaction: a change of more than one statement is one `batch` (one transaction, one round trip), and a write that
+ * needs what it changed uses `RETURNING`. Reads go to `all` and `get` (with the handoff, on a replica that is not the
+ * writer, the read-only copy in Blob Storage); writes go to `run` and `batch`, one at a time.
  */
 import { Database } from "bun:sqlite";
 
@@ -139,10 +145,30 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-export interface DbSource {
-  read(): Database;
-  write(): Promise<Database>;
-  close(): void;
+export type SqlValue = string | number | bigint | boolean | null | Uint8Array;
+
+export interface Statement {
+  sql: string;
+  params?: readonly SqlValue[];
+}
+
+/** The result of a write: the rows of `RETURNING` (else none), the number of changed rows, and the last row ID. */
+export interface Changed<T = Record<string, unknown>> {
+  rows: T[];
+  changes: number;
+  lastInsertRowid: number;
+}
+
+export interface Db {
+  /** The rows of a read. */
+  all<T>(sql: string, ...params: SqlValue[]): Promise<T[]>;
+  /** The first row of a read, or null. */
+  get<T>(sql: string, ...params: SqlValue[]): Promise<T | null>;
+  /** One write statement, in a transaction of its own. With `RETURNING`, `rows` has the changed rows. */
+  run<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]): Promise<Changed<T>>;
+  /** Write statements in order, in one transaction: all or none. On a remote store, one round trip. */
+  batch(statements: readonly Statement[]): Promise<Changed[]>;
+  close(): Promise<void>;
 }
 
 /** Open a SQLite file to write, with the pragmas for Litestream, and run the migrations. */
@@ -157,21 +183,62 @@ export function openSqliteFile(path: string): Database {
   return db;
 }
 
-/** A plain file (development, tests): one connection for reads and writes. */
-export function fileSource(path: string): DbSource {
-  const db = openSqliteFile(path);
-  return { read: () => db, write: async () => db, close: () => db.close() };
+/** One statement on a bun:sqlite connection: `RETURNING` rows with `all`, else `run`. */
+function runOn<T>(db: Database, sql: string, params: readonly SqlValue[]): Changed<T> {
+  const statement = db.query(sql);
+  const values = params as SqlValue[] as never[];
+  if (statement.columnNames.length > 0) {
+    const rows = statement.all(...values) as T[];
+    const { id } = db.query("SELECT last_insert_rowid() AS id").get() as { id: number };
+    return { rows, changes: rows.length, lastInsertRowid: Number(id) };
+  }
+  const result = statement.run(...values);
+  return { rows: [], changes: result.changes, lastInsertRowid: Number(result.lastInsertRowid) };
 }
 
-/** Runs writes one at a time: `write()` is async, and two writers must not interleave a transaction. */
-export class Writer {
+/**
+ * The file store. `read` gives the connection of a read (with the handoff: the writer's file, or the read-only copy in
+ * Blob Storage); `write` waits for the writer role. Writes run one at a time: `write` is async, and two writers must not
+ * interleave a transaction. Each call runs at once on the connection: no `await` within a transaction.
+ */
+export class SqliteDb implements Db {
   private last: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly source: DbSource) {}
+  constructor(
+    private readonly reader: () => Database,
+    private readonly writer: () => Promise<Database>,
+    private readonly closer: () => void,
+  ) {}
 
-  run<T>(work: (db: Database) => T): Promise<T> {
+  /** A plain file (development, tests): one connection for reads and writes. */
+  static open(path: string): SqliteDb {
+    const db = openSqliteFile(path);
+    return new SqliteDb(() => db, async () => db, () => db.close());
+  }
+
+  async all<T>(sql: string, ...params: SqlValue[]): Promise<T[]> {
+    return this.reader().query(sql).all(...(params as never[])) as T[];
+  }
+
+  async get<T>(sql: string, ...params: SqlValue[]): Promise<T | null> {
+    return (this.reader().query(sql).get(...(params as never[])) as T | null) ?? null;
+  }
+
+  run<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]): Promise<Changed<T>> {
+    return this.write((db) => runOn<T>(db, sql, params));
+  }
+
+  batch(statements: readonly Statement[]): Promise<Changed[]> {
+    return this.write((db) => statements.map(({ sql, params = [] }) => runOn(db, sql, params)));
+  }
+
+  async close(): Promise<void> {
+    this.closer();
+  }
+
+  private write<T>(work: (db: Database) => T): Promise<T> {
     const next = this.last.then(async () => {
-      const db = await this.source.write();
+      const db = await this.writer();
       return db.transaction(() => work(db))();
     });
     this.last = next.catch(() => {});
@@ -187,6 +254,33 @@ export function migrate(db: Database): void {
       db.exec(MIGRATIONS[version]!);
       db.exec(`PRAGMA user_version = ${version + 1}`);
     })();
+  }
+}
+
+/** The statements of one migration, one by one (a Hrana batch takes one statement in each step). */
+export function migrationStatements(version: number): string[] {
+  return MIGRATIONS[version]!.split(";").map((statement) => statement.trim()).filter(Boolean);
+}
+
+/**
+ * The migrations on a `Db` (the remote store): every missing one in one batch, with the new `user_version`, thus one
+ * transaction and one round trip. Two instances that start together (two revisions in a deploy) can both try it: the
+ * one that comes second fails on a table that is there already; it then reads the version again, and a database that
+ * is now up to date is fine.
+ */
+export async function migrateDb(db: Db): Promise<void> {
+  const version = async () => (await db.get<{ user_version: number }>("PRAGMA user_version"))?.user_version ?? 0;
+  const current = await version();
+  if (current > MIGRATIONS.length) throw new Error(`the database is version ${current}, newer than this switchboard`);
+  if (current === MIGRATIONS.length) return;
+  const statements: Statement[] = [];
+  for (let v = current; v < MIGRATIONS.length; v++) statements.push(...migrationStatements(v).map((sql) => ({ sql })));
+  statements.push({ sql: `PRAGMA user_version = ${MIGRATIONS.length}` });
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if ((await version()) >= MIGRATIONS.length) return;
+    throw error;
   }
 }
 

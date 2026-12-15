@@ -108,6 +108,8 @@ reload and sends the API to the service on port 8080.
 | Variable | Meaning |
 | --- | --- |
 | `SWITCHBOARD_DB` | The SQLite file. Default `switchboard.db`. |
+| `SWITCHBOARD_DB_URL` | The sqliteless database over Hrana, such as `https://<host>/switchboard/` (platform ADR 0017). Set: switchboard opens no file and starts no Litestream or writer handoff; it refuses to start when `SWITCHBOARD_DB` or `SWITCHBOARD_REPLICA_ACCOUNT` is also set. Not set: the SQLite file (the default). |
+| `SWITCHBOARD_DB_TOKEN` | The bearer token of that database. Required with `SWITCHBOARD_DB_URL` unless dev mode (an open local sqliteless needs none). In Azure a Key Vault secret reference. |
 | `SWITCHBOARD_CONFIG` | The configuration seed, read on the first start only (when the database has no configuration). Default `switchboard.json`. See `switchboard.example.json`. |
 | `SWITCHBOARD_CONFIG_JSON` | The seed as JSON text, in place of the file (the deploy sets it). |
 | `SWITCHBOARD_REPLICA_ACCOUNT` | The storage account of the Litestream copy. Set: the writer handoff is on (`_CONTAINER`, `_PATH`, `_SYNC_INTERVAL` too). |

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { parseConfig } from "../src/config.ts";
-import { fileSource } from "../src/db.ts";
 import { oauthClients } from "../src/oauth.ts";
 import { Sealer } from "../src/seal.ts";
 import { credentialHeaders, MemoryCredentialStore } from "../src/credentials.ts";
@@ -8,14 +7,15 @@ import type { Caller } from "../src/auth.ts";
 import { KEY_VAULT_API_VERSION, MANAGED_PREFIX } from "../src/keyvault.ts";
 import { KeyVaultSecretStore, SealedSecretStore, type SecretStore } from "../src/secrets.ts";
 import { ManagedIdentity } from "../src/tokens.ts";
+import { openTestDb } from "./test-db.ts";
 
 describe("sealed managed secrets", () => {
   test("seals values in SQLite and lists only names and update times", async () => {
-    const source = fileSource(":memory:");
-    const store = new SealedSecretStore(source, await Sealer.fromBase64(Sealer.newKey()), () => new Date("2026-12-01T00:00:00Z"));
+    const db = openTestDb();
+    const store = new SealedSecretStore(db, await Sealer.fromBase64(Sealer.newKey()), () => new Date("2026-12-01T00:00:00Z"));
     await store.put("oauth-client", "secret-value", "user:admin-1");
 
-    const row = source.read().query("SELECT sealed, updated_by FROM admin_secrets WHERE name = ?").get("oauth-client") as { sealed: Uint8Array; updated_by: string };
+    const row = (await db.get<{ sealed: Uint8Array | ArrayBuffer; updated_by: string }>("SELECT sealed, updated_by FROM admin_secrets WHERE name = ?", "oauth-client"))!;
     expect(new TextDecoder().decode(row.sealed)).not.toContain("secret-value");
     expect(row.updated_by).toBe("user:admin-1");
     expect(await store.get("oauth-client")).toBe("secret-value");
@@ -28,8 +28,7 @@ describe("sealed managed secrets", () => {
   });
 });
 test("static credentials can read a managed secret by secretName", async () => {
-  const source = fileSource(":memory:");
-  const secrets = new SealedSecretStore(source, await Sealer.fromBase64(Sealer.newKey()));
+  const secrets = new SealedSecretStore(openTestDb(), await Sealer.fromBase64(Sealer.newKey()));
   await secrets.put("shared-api-key", "test-static-value", "user:admin");
   const config = parseConfig({
     upstreams: [{ name: "service", url: "https://service.example/mcp", credential: { kind: "static", secretName: "shared-api-key" } }],

@@ -147,7 +147,7 @@ export function apiHandler(options: ApiOptions): (request: Request, path: string
       const limit = params.get("limit") ? Number(params.get("limit")) : 50;
       if ((before !== undefined && !Number.isInteger(before)) || !Number.isInteger(limit)) return json({ error: "before and limit are numbers" }, 400);
       // A person sees the reason of a refusal, not the rules of the admin.
-      const calls = options.audit.history(caller.userId, limit, before).map(({ detail, ...call }) => ({
+      const calls = (await options.audit.history(caller.userId, limit, before)).map(({ detail, ...call }) => ({
         ...call,
         detail: typeof detail?.reason === "string" ? { reason: detail.reason } : null,
       }));
@@ -162,7 +162,7 @@ export function apiHandler(options: ApiOptions): (request: Request, path: string
 
     if (path.length === 2) {
       if (request.method !== "GET") return method("GET");
-      const set = new Map(options.credentials.list(caller.owner).map((row) => [row.upstream, row.updatedAt]));
+      const set = new Map((await options.credentials.list(caller.owner)).map((row) => [row.upstream, row.updatedAt]));
       return json({
         connections: own.map(({ upstream, entry }) => ({
           upstream: upstream.name,

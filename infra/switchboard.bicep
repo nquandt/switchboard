@@ -33,6 +33,12 @@
 //   sandbox; a new key cuts off every existing sandbox.
 // - mcp-control-token: the bearer token of the hello check (the gateway calls switchboard on 127.0.0.1:8093).
 // The disk image of the hosts is data in the sandbox group, not an Azure resource: the caller makes it.
+//
+// With storeUrl, switchboard runs on a sqliteless database (Hrana, platform ADR 0017) instead of the SQLite file: the
+// app gets SWITCHBOARD_DB_URL and SWITCHBOARD_DB_TOKEN (the vault secret db-token, which the caller writes before the
+// second step) and none of the file store: no SWITCHBOARD_DB, no replica or Litestream variables, no disk. The module
+// then makes no storage account, container or role on one; an existing account is not changed and not deleted (a
+// rollback to the file store uses it again). Empty (the default): the file store, as before.
 
 @description('The region of the new resources.')
 param location string = resourceGroup().location
@@ -67,6 +73,9 @@ param createVault bool = true
 @description('The name of the storage account of the SQLite replica, in this resource group. Empty: "<prefix, at most 9 characters>st<hash>". Give the name of an existing account to keep its data (for example after a resource move).')
 @maxLength(24)
 param storageName string = ''
+
+@description('The sqliteless database, optional: an HTTPS URL that ends with "/", such as https://<host>/switchboard/. Set: the vault must have the secret db-token (scripts/deploy.ts writes it). Empty: the SQLite file with Litestream in Blob Storage.')
+param storeUrl string = ''
 
 @description('The Entra tenant of the tokens.')
 param tenantId string = tenant().tenantId
@@ -144,6 +153,21 @@ var replicaPath = 'switchboard'
 // The local SQLite file: on an EmptyDir disk that only this replica has (SQLite locks are not reliable on a share).
 var dataPath = '/data'
 var sealSecret = 'seal-key'
+var sqliteless = !empty(storeUrl)
+var dbTokenSecret = 'db-token'
+var storeSecrets = sqliteless ? [{ name: dbTokenSecret, keyVaultUrl: '${vaultUri}secrets/${dbTokenSecret}', identity: identity.id }] : []
+// The store: the sqliteless database, or the local file with its replica in Blob Storage (the handoff, src/handoff).
+var storeEnv = sqliteless ? [
+  { name: 'SWITCHBOARD_DB_URL', value: storeUrl }
+  { name: 'SWITCHBOARD_DB_TOKEN', secretRef: dbTokenSecret }
+] : [
+  { name: 'SWITCHBOARD_REPLICA_ACCOUNT', value: storageAccountName }
+  { name: 'SWITCHBOARD_REPLICA_CONTAINER', value: replicaContainer }
+  { name: 'SWITCHBOARD_REPLICA_PATH', value: replicaPath }
+  { name: 'SWITCHBOARD_REPLICA_SYNC_INTERVAL', value: syncInterval }
+  // The read extension of Litestream reads this value when it loads.
+  { name: 'LITESTREAM_REPLICA_URL', value: 'abs://${storageAccountName}@${replicaContainer}/${replicaPath}' }
+]
 // The status endpoint for the platform dashboard (platform ADR 0009): on with the dashboard IDs; its key is in the vault.
 var platformStatus = !empty(platformDashboardIds)
 var platformSecrets = platformStatus ? [{ name: 'platform-status-key', keyVaultUrl: '${vaultUri}secrets/platform-status-key', identity: identity.id }] : []
@@ -207,7 +231,7 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
   location: location
 }
 
-resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (!sqliteless) {
   name: storageAccountName
   location: location
   sku: { name: 'Standard_LRS' }
@@ -220,18 +244,18 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 
-resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (!sqliteless) {
   parent: storage
   name: 'default'
 }
 
-resource replica 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+resource replica 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (!sqliteless) {
   parent: blobService
   name: replicaContainer
 }
 
-resource replicaWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storage.id, identity.id, roleBlobDataContributor)
+resource replicaWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!sqliteless) {
+  name: guid(resourceId('Microsoft.Storage/storageAccounts', storageAccountName), identity.id, roleBlobDataContributor)
   scope: storage
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleBlobDataContributor)
@@ -312,7 +336,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
         [{ name: 'seal-key', keyVaultUrl: '${vaultUri}secrets/${sealSecret}', identity: identity.id }],
         staticSecretRefs,
         mcpSecrets,
-        platformSecrets
+        platformSecrets,
+        storeSecrets
       )
     }
     template: {
@@ -331,20 +356,15 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
             empty(webClientId) ? [] : [{ name: 'SWITCHBOARD_WEB_CLIENT_ID', value: webClientId }],
             [{ name: 'SWITCHBOARD_SECRETS_VAULT', value: vaultUri }],
             empty(identities) ? [] : [{ name: 'SWITCHBOARD_IDENTITIES', value: identities }],
+            sqliteless ? [] : [{ name: 'SWITCHBOARD_DB', value: '${dataPath}/switchboard.db' }],
             [
-              { name: 'SWITCHBOARD_DB', value: '${dataPath}/switchboard.db' }
               { name: 'SWITCHBOARD_CONFIG_JSON', value: seedConfig }
               { name: 'SWITCHBOARD_AUDIT_DAYS', value: string(auditDays) }
               { name: 'SWITCHBOARD_SEAL_KEY', secretRef: 'seal-key' }
             ],
             staticSecretEnv,
+            storeEnv,
             [
-              { name: 'SWITCHBOARD_REPLICA_ACCOUNT', value: storage.name }
-              { name: 'SWITCHBOARD_REPLICA_CONTAINER', value: replicaContainer }
-              { name: 'SWITCHBOARD_REPLICA_PATH', value: replicaPath }
-              { name: 'SWITCHBOARD_REPLICA_SYNC_INTERVAL', value: syncInterval }
-              // The read extension of Litestream reads this value when it loads.
-              { name: 'LITESTREAM_REPLICA_URL', value: 'abs://${storage.name}@${replicaContainer}/${replicaPath}' }
               // The Azure SDK and Litestream use this value to select the identity.
               { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId }
               { name: 'SWITCHBOARD_IMAGE_TAG', value: tag }
@@ -352,7 +372,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
             mcpHostsEnv,
             platformEnv
           )
-          volumeMounts: [{ volumeName: 'data', mountPath: dataPath }]
+          volumeMounts: sqliteless ? [] : [{ volumeName: 'data', mountPath: dataPath }]
           probes: [
             // Ready: reads work. A new revision gets traffic before it is the writer, and holds the writes.
             { type: 'Startup', httpGet: { path: '/ready', port: 8080 }, periodSeconds: 3, failureThreshold: 40 }
@@ -361,7 +381,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           ]
         }
       ], adoMcpContainers, mcpTunnelContainers)
-      volumes: [{ name: 'data', storageType: 'EmptyDir' }]
+      volumes: sqliteless ? [] : [{ name: 'data', storageType: 'EmptyDir' }]
       // Time for the last sync to Blob Storage and for the release of the lease.
       terminationGracePeriodSeconds: 30
       // One replica at most. During a deploy two revisions run together: the blob lease selects the writer.
@@ -378,7 +398,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
 output identityId string = identity.id
 output identityPrincipalId string = identity.properties.principalId
 output identityClientId string = identity.properties.clientId
-output storageName string = storage.name
+output storageName string = sqliteless ? '' : storageAccountName
 output vaultName string = vault
 output vaultUri string = vaultUri
 output fqdn string = deployApp ? app!.properties.configuration.ingress.fqdn : ''
