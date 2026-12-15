@@ -149,6 +149,11 @@ export interface Deployment {
    * Litestream), as before; the field is then not in the object, so the deploy of such a profile does not change.
    */
   storeUrl?: string;
+  /**
+   * True when storeUrl came from SWITCHBOARD_STORE_URL (a secret of the release workflow), not from the profile: the
+   * deploy then does not print the URL. Absent otherwise, so a profile without store deploys as before.
+   */
+  storeUrlFromEnv?: true;
   subscription: string;
   resourceGroup: string;
   location: string;
@@ -244,6 +249,7 @@ export function parseDeployment(
   profileText: string | undefined,
   readFile: (path: string) => string,
   profileDir = process.cwd(),
+  env: Record<string, string | undefined> = {},
 ): Deployment {
   const { values: flags } = parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: false });
   const explicit = new Set(argv.filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")[0]));
@@ -269,6 +275,18 @@ export function parseDeployment(
       if (key === "seedConfig") seedBase = profileDir;
       if (key === "identities") identitiesBase = profileDir;
     }
+  }
+  // A profile without store: the URL can come from SWITCHBOARD_STORE_URL (a secret of the release workflow), so that the
+  // profile does not name the host of the database. The profile field wins; the same checks apply.
+  const envStoreUrl = env.SWITCHBOARD_STORE_URL?.trim();
+  let storeUrlFromEnv = false;
+  if (storeUrl === null && envStoreUrl) {
+    try {
+      storeUrl = parseStore({ url: envStoreUrl });
+    } catch (error) {
+      throw new Error(`SWITCHBOARD_STORE_URL: ${(error as Error).message}`);
+    }
+    storeUrlFromEnv = true;
   }
   const need = (flag: string): string => {
     const value = merged[flag];
@@ -379,6 +397,7 @@ export function parseDeployment(
   const mcpHosts = parseMcpHosts(optional("mcp-hosts"), prefix);
   return {
     ...(storeUrl === null ? {} : { storeUrl }),
+    ...(storeUrlFromEnv ? { storeUrlFromEnv: true as const } : {}),
     subscription: need("subscription"),
     resourceGroup: need("resource-group"),
     location: need("location"),
@@ -750,6 +769,7 @@ async function main(): Promise<void> {
       typeof configPath === "string" ? await Bun.file(configPath).text() : undefined,
       (path) => readFileSync(path, "utf8"),
       typeof configPath === "string" ? dirname(resolve(configPath)) : process.cwd(),
+      process.env,
     );
     // Before any Azure call: a sqliteless profile without its token stops here.
     dbToken = dbTokenFromEnv(d, process.env);
@@ -883,7 +903,7 @@ async function main(): Promise<void> {
 
   step(
     d.storeUrl
-      ? `The module, first step: the identity, switchboard's Key Vault and the roles (the store is sqliteless at ${d.storeUrl}: no storage account; an existing one is kept for a rollback)`
+      ? `The module, first step: the identity, switchboard's Key Vault and the roles (the store is sqliteless at ${d.storeUrlFromEnv ? "the URL of SWITCHBOARD_STORE_URL" : d.storeUrl}: no storage account; an existing one is kept for a rollback)`
       : "The module, first step: the identity, the store (SQLite with Litestream in Blob Storage), switchboard's Key Vault and the roles",
   );
   await deployModule(false);
@@ -962,7 +982,12 @@ async function main(): Promise<void> {
   }
 
   step("The module, second step: the container app");
-  if (d.dryRun) console.log(`  the parameters (no secret values):\n${JSON.stringify(moduleParameters(d, ids, true), null, 2).replace(/^/gm, "    ")}`);
+  if (d.dryRun) {
+    const shown = moduleParameters(d, ids, true);
+    // A URL from SWITCHBOARD_STORE_URL is not printed.
+    if (d.storeUrlFromEnv) shown.parameters.storeUrl = { value: "<SWITCHBOARD_STORE_URL>" };
+    console.log(`  the parameters (no secret values):\n${JSON.stringify(shown, null, 2).replace(/^/gm, "    ")}`);
+  }
   console.log(platform ? "  the platform dashboard: the status endpoint is on" : "  the platform dashboard: no status endpoint (PLATFORM_STATUS_KEY or PLATFORM_DASHBOARD_IDS is not set)");
   const outputs = await deployModule(true);
   const fqdn = outputs.fqdn?.value ?? "<app address>";
