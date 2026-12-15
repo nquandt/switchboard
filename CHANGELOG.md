@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.1
+
+Read [docs/upgrades/0.16.1.md](docs/upgrades/0.16.1.md) before the deploy.
+
+- The deploy takes `store.url` also from the environment variable `SWITCHBOARD_STORE_URL` when the profile has no
+  `store` (the profile field wins, the same checks apply, and a URL from it is not printed); the release workflow
+  passes the secret `SWITCHBOARD_STORE_URL` to the Deploy step (docs/deploy.md, "The store").
+
 ## 0.16.0
 
 Read [docs/upgrades/0.16.0.md](docs/upgrades/0.16.0.md) before the deploy.

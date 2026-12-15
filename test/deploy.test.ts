@@ -445,6 +445,29 @@ describe("the store: sqliteless (profile store.url, token SWITCHBOARD_DB_TOKEN)"
     }
   });
 
+  test("store.url from SWITCHBOARD_STORE_URL when the profile has no store; the profile field wins", () => {
+    const url = "https://db.example.com/switchboard/";
+    const parseEnv = (profileObject: Record<string, unknown>, env: Record<string, string | undefined>) =>
+      parseDeployment([], JSON.stringify(profileObject), (path) => baseline.files[basename(path)] ?? "", "/x/profiles", env);
+    const fromEnv = parseEnv(baseline.minimal.profile, { SWITCHBOARD_STORE_URL: ` ${url} ` });
+    expect(fromEnv.storeUrl).toBe(url);
+    expect(fromEnv.storeUrlFromEnv).toBe(true);
+    expect(moduleParameters(fromEnv, baseline.ids, true).parameters.storeUrl).toEqual({ value: url });
+    expect(() => dbTokenFromEnv(fromEnv, {})).toThrow("SWITCHBOARD_DB_TOKEN is missing or empty");
+    // Empty: no store, and the deploy is byte for byte as before.
+    for (const value of ["", "  "]) {
+      const d = parseEnv(baseline.minimal.profile, { SWITCHBOARD_STORE_URL: value });
+      expect(JSON.stringify(d)).toBe(JSON.stringify(baseline.minimal.deployment));
+    }
+    const other = "https://other.example.com/switchboard/";
+    const profileWins = parseEnv({ ...baseline.minimal.profile, store: { url: other } }, { SWITCHBOARD_STORE_URL: url });
+    expect(profileWins.storeUrl).toBe(other);
+    expect(profileWins.storeUrlFromEnv).toBeUndefined();
+    expect(() => parseEnv(baseline.minimal.profile, { SWITCHBOARD_STORE_URL: "http://db.example.com/switchboard/" })).toThrow(
+      "SWITCHBOARD_STORE_URL: store.url must be an HTTPS URL",
+    );
+  });
+
   test("the token comes only from SWITCHBOARD_DB_TOKEN; without it the deploy stops", () => {
     const d = parse({ ...baseline.minimal.profile, store: { url: "https://db.example.com/switchboard/" } });
     expect(dbTokenFromEnv(d, { SWITCHBOARD_DB_TOKEN: " secret-token " })).toBe("secret-token");

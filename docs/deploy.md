@@ -100,6 +100,12 @@ part of the file store: no `SWITCHBOARD_DB`, no replica or Litestream variables,
 account, container or role on one; an existing storage account (of the file store) is not changed and not deleted, so
 a rollback to the file store uses it again. A profile without `store` deploys as before.
 
+The URL can also come from the environment variable `SWITCHBOARD_STORE_URL` when the profile has no `store` (the
+profile field wins; the same checks apply, and the token is required as above). The release workflow passes the
+environment secret `SWITCHBOARD_STORE_URL` to the Deploy step only, so that the profile and the log do not name the
+host of the database; the deploy does not print a URL that came from it. Empty or not set, and no `store`: the file
+store.
+
 To move a deployment from the file to sqliteless, and back, see the upgrade note in CHANGELOG.md (the release after
 0.15.0): stop switchboard, `litestream restore` the current database, `warden import` it into sqliteless, set
 `SWITCHBOARD_DB_TOKEN` and `store`, then deploy.
@@ -290,6 +296,7 @@ or host name (GitHub masks secrets in the logs, not variables). A secret goes on
 | `SWITCHBOARD_IDENTITIES` | yes, optional | The agent identities, in the format of Sand's `SAND_IDENTITIES` |
 | `SWITCHBOARD_APP_URL` | yes, optional | The app's address (`https://<host>`), for the dashboard registration when the deploy step gives none |
 | `SWITCHBOARD_DB_TOKEN` | yes, optional | The bearer token of the sqliteless database; required when the profile has `store` (see "The store"). Only the Deploy step gets it |
+| `SWITCHBOARD_STORE_URL` | yes, optional | The URL of the sqliteless database (`store.url`) when the profile has no `store`; the profile field wins (see "The store"). Only the Deploy step gets it |
 | `PLATFORM_STATUS_KEY` | yes, optional | The platform dashboard: the key of switchboard's status endpoint (64 hexadecimal characters; keep it, so the endpoint ID does not change) |
 | `PLATFORM_DASHBOARD_IDS` | yes, optional | The platform dashboard: its endpoint ID (`endpointId` of its `GET /v1/version`) |
 | `PLATFORM_DASHBOARD_URL`, `PLATFORM_DASHBOARD_AUDIENCE` | yes, optional | The platform dashboard and its app ID URI: the release registers each deploy there |

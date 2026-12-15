@@ -23,6 +23,8 @@ name: release
 #   SWITCHBOARD_APP_URL              optional: the app's address, when the deploy step gives none
 #   SWITCHBOARD_DB_TOKEN             optional: the bearer token of the sqliteless database, needed when the profile sets
 #                                    store.url (docs/deploy.md, "The store"); the deploy writes it to the vault
+#   SWITCHBOARD_STORE_URL            optional: the URL of the sqliteless database (store.url) when the profile has no
+#                                    "store"; the profile field wins (docs/deploy.md, "The store")
 # The platform dashboard, all optional; without them nothing changes:
 #   PLATFORM_STATUS_KEY              the key of switchboard's status endpoint (64 hexadecimal characters, keep it)
 #   PLATFORM_DASHBOARD_IDS           the dashboard's endpoint ID (its GET /v1/version); with the key: the endpoint is on
@@ -322,6 +324,9 @@ jobs:
           PLATFORM_DASHBOARD_IDS: ${{ secrets.PLATFORM_DASHBOARD_IDS }}
           # The sqliteless token, only for this step. Used only when the profile sets store.url; then it is required.
           SWITCHBOARD_DB_TOKEN: ${{ secrets.SWITCHBOARD_DB_TOKEN }}
+          # The URL of that database (store.url), when the profile has no "store": a secret, so that the profile and the
+          # log do not name the host. The profile field wins; empty and no store: the file store.
+          SWITCHBOARD_STORE_URL: ${{ secrets.SWITCHBOARD_STORE_URL }}
         run: bun scripts/deploy.ts --config "$RUNNER_TEMP/deploy/profile.json" --image-tag "$TAG"
 
       # The platform dashboard. Optional: only with the secret PLATFORM_DASHBOARD_URL, and a failure here never fails the
