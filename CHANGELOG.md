@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The sand adapter reads `x-sand-profile`, the profile that Sand fixed for the session. With no profile in the path it
+  is the caller's profile; the same profile in `/mcp/<profile>` changes nothing; another profile in the path is refused
+  with 403 and `reason: "profile_mismatch"`, and an audit record `request.denied`. A value that is not a profile name
+  is 401. A person's, an agent identity's and a dev direct caller's `x-sand-profile` is ignored.
+
 ## 0.16.2
 
 Read [docs/upgrades/0.16.2.md](docs/upgrades/0.16.2.md) before the deploy.

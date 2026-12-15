@@ -45,8 +45,12 @@ which interface called. A new interface is one new adapter in `auth.ts`.
 Sand already has a service relay (sand `docs/service-callers.md`, "Relay"). A sandbox calls
 `<control>/relay/<name>/mcp`; Sand forwards the call to `<relay.url>/mcp` with a token of its own managed identity
 and the headers `x-sand-principal` (the sandbox owner, sand `docs/mcp-design.md` 3.4), `x-sand-user` (the person who
-started it, absent for an agent with no person), `x-sand-sandbox`, `x-sand-session`, `x-sand-labels` and
-`x-sand-request-id`. A Sand that sends no `x-sand-principal` gives the owner `user:<x-sand-user>`. With
+started it, absent for an agent with no person), `x-sand-sandbox`, `x-sand-session`, `x-sand-labels`,
+`x-sand-profile` (the profile that Sand fixed for the session, when it has one) and `x-sand-request-id`. A Sand that
+sends no `x-sand-principal` gives the owner `user:<x-sand-user>`. With `x-sand-profile` and no profile in the path,
+the header is the caller's profile; with another profile in the path (`/mcp/<profile>`) the request is refused with
+403 and `reason: "profile_mismatch"`, and the audit has a `request.denied` record; a value that is not a profile name
+is 401. Only the sand adapter reads it. With
 `"mcp": true`, Sand writes that URL into the harness settings of the sandbox. No token goes into the sandbox.
 
 Since Sand 0.19.0, switchboard is a gateway of Sand (`SAND_GATEWAYS`, from the `gateway` object of Sand's deploy
@@ -317,6 +321,7 @@ as the direct interface. Two areas:
   | Event | `upstream` | `tool` | `attributes` |
   | --- | --- | --- | --- |
   | `tool.call` | the upstream | the tool | the caller attributes |
+  | `request.denied` (a request refused after the token check, before any tool; `outcome` `denied`, `detail.reason` such as `profile_mismatch` with `sandProfile`) | empty | empty | the caller attributes |
   | `admin.secret.put`, `admin.secret.delete` | `secrets` | the secret name | |
   | `admin.key.put`, `admin.key.delete` | `keys` | the key name | `thumbprint` (put) |
   | `admin.credential.put`, `admin.credential.delete` | `credentials` | the agent or service owner | `target` (the owner), `upstream` |
