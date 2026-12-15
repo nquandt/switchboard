@@ -5,7 +5,7 @@
  * on a remote database over Hrana (db-libsql.ts), such as a local sqliteless (Docker with Azurite, as the CI job
  * test-sqliteless). There is one remote database, so each open drops every table, index, view and trigger in it, sets
  * `user_version` to 0 and runs the migrations: a test uses one database at a time, and the test files run one at a
- * time (Bun's default). An open first waits for the writes that the database before it still has queued, and retires
+ * time (Bun's default). An open first waits for the reset and the queued writes of the database before it, and retires
  * it: a later call on it (background work of an earlier test, such as a host that still polls) fails at once instead of
  * writing into the database of the next test.
  */
@@ -22,11 +22,16 @@ class ResetFirst implements Db {
 
   constructor(
     readonly db: LibsqlDb,
-    private readonly ready: Promise<void>,
+    readonly ready: Promise<void>,
   ) {}
+  /** Checked before and after the wait for the reset: a call never reaches the database once a newer one is open. */
   private async live(): Promise<void> {
-    if (this.retired) throw new Error("test database: a newer test opened its own database");
+    this.check();
     await this.ready;
+    this.check();
+  }
+  private check(): void {
+    if (this.retired) throw new Error("test database: a newer test opened its own database");
   }
   async all<T>(sql: string, ...params: SqlValue[]): Promise<T[]> {
     await this.live();
@@ -74,7 +79,10 @@ export function openTestDb(): Db {
   const db = LibsqlDb.open({ url: remoteUrl, ...(token ? { authToken: token } : {}) });
   const before = previous;
   if (before) before.retired = true;
-  const opened = new ResetFirst(db, (before ? before.db.idle() : Promise.resolve()).then(() => reset(db)));
+  // After the reset of the database before (its reads and writes are not under its write lock), then after the writes
+  // it still has queued: one reset at a time, and nothing of an earlier test after it.
+  const settled = before ? before.ready.catch(() => undefined).then(() => before.db.idle()) : Promise.resolve();
+  const opened = new ResetFirst(db, settled.then(() => reset(db)));
   previous = opened;
   return opened;
 }
