@@ -5,7 +5,7 @@
 
 # Litestream keeps the SQLite file in Blob Storage (src/handoff). The same version and checksums as orchestra and sand:
 # the program and the VFS extension (for reads directly from Blob Storage on a replica that is not the writer).
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS litestream
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS litestream
 ARG LITESTREAM_VERSION=0.5.18
 ARG LITESTREAM_SHA256=d3687b9fd0f2e9426bbd3da828429ff3f1dfc5c9b74d54fdf028e4ee510e7dea
 ARG LITESTREAM_VFS_SHA256=a187cbbfa786d689e74a32b19ccf3342c50f5d1ed03bcc2933192ce2f15a6549
