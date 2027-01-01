@@ -3,7 +3,7 @@
 #   docker build -f images/azure-devops-mcp/Dockerfile -t azure-devops-mcp .
 # The adapter listens on MCP_HOST:MCP_PORT (the Bicep sets 127.0.0.1:8090) and serves /mcp/<organization>. It starts
 # one server process for each bearer token, with the token in ADO_MCP_AUTH_TOKEN (-a envvar).
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 WORKDIR /opt/server
 COPY images/azure-devops-mcp/package.json images/azure-devops-mcp/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
