@@ -289,7 +289,7 @@ jobs:
           az config set bicep.use_binary_from_path=true bicep.check_version=false --only-show-errors
           az version -o tsv --query '"azure-cli"'
 
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -331,7 +331,7 @@ jobs:
 
       # The platform dashboard. Optional: only with the secret PLATFORM_DASHBOARD_URL, and a failure here never fails the
       # release. A new login: the deploy can take longer than the federated token lives.
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         if: env.DASHBOARD == 'true'
         continue-on-error: true
         with:
